@@ -2,73 +2,182 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>加入戰場 - shot</title>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; background: #070b14; color: #e2e8f0; padding: 24px; }
-    input, button { padding: 10px 12px; border-radius: 8px; border: 1px solid #3c507d; background: #121a2d; color: #fff; font-size: 15px; margin: 4px 0; }
-    button { background: #2563eb; cursor: pointer; font-weight: 700; }
-    #log { margin-top: 12px; font-size: 14px; color: #38bdf8; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #070b14; color: #e2e8f0; }
+    .join { max-width: 360px; margin: 80px auto; background: #121a2d; padding: 24px; border-radius: 14px; text-align: center; }
+    input, select, button { width: 100%; box-sizing: border-box; margin-top: 10px; padding: 10px; border-radius: 8px; border: 1px solid #3c507d; background: #0a1020; color: #fff; font-size: 15px; }
+    button { background: #2563eb; font-weight: 700; cursor: pointer; }
+    .hud { position: fixed; top: 10px; left: 10px; background: rgba(15,23,42,.85); padding: 10px 14px; border-radius: 10px; font-size: 14px; }
+    .bar { position: fixed; bottom: 10px; left: 10px; display: flex; gap: 8px; background: rgba(15,23,42,.85); padding: 10px; border-radius: 10px; }
+    .bar select, .bar button { width: auto; margin: 0; }
+    canvas { width: 100vw; height: 100vh; display: block; }
   </style>
 </head>
 <body>
-  <div id="joinBox">
+  <div class="join" id="joinBox">
     <h2>加入戰場</h2>
-    <input id="myName" placeholder="輸入你的名字" />
-    <input id="roomInput" placeholder="輸入 6 碼房號" />
+    <input id="backendUrl" value="http://127.0.0.1:8787" placeholder="Java 後端網址" />
+    <input id="playerName" placeholder="輸入你的名字" />
+    <input id="roomCode" maxlength="6" placeholder="輸入房間號碼" style="text-transform:uppercase;" />
     <button id="joinBtn">加入戰場</button>
+    <div id="joinMsg" style="color:#f87171;margin-top:8px;"></div>
   </div>
 
   <div id="gameBox" style="display:none;">
-    <h3>HP：<span id="hpVal">100</span> ｜ 槍枝：<span id="gunVal">AssaultRifle2_1</span></h3>
-    <button id="hitSelfBtn">測試：傳送中彈封包（-28 HP）</button>
-    <div id="log"></div>
+    <canvas id="c"></canvas>
+    <div class="hud">HP：<b id="hpText">100</b> ｜ 彈藥：<b id="ammoText">0</b> ｜ 槍：<b id="gunText">-</b></div>
+    <div class="bar">
+      <select id="gunSelect"></select>
+      <button id="fireBtn">開火</button>
+      <button id="swapBtn" disabled>死亡後換槍（<span id="swapLeft">0</span>）</button>
+    </div>
   </div>
 
   <script>
-    let myId = "", hp = 100, hostConn = null;
+    const GUNS = {
+      pistol:  { name: "Pistol_02",        mag: 15, dmg: 22,  color: "#94a3b8" },
+      assault: { name: "AssaultRifle2_1",  mag: 30, dmg: 28,  color: "#38bdf8" },
+      shotgun: { name: "Shotgun_SawedOff", mag: 6,  dmg: 108, color: "#f59e0b" }
+    };
+    const keys = Object.keys(GUNS);
+    keys.forEach(k => {
+      const o = document.createElement("option");
+      o.value = k; o.textContent = `${GUNS[k].name} (${GUNS[k].mag}發/${GUNS[k].dmg}傷)`;
+      gunSelect.appendChild(o);
+    });
 
-    document.getElementById("joinBtn").onclick = () => {
-      const name = document.getElementById("myName").value.trim() || "玩家";
-      const code = document.getElementById("roomInput").value.trim();
-      if (!code) return alert("請輸入房號");
+    const myId = "p_" + Math.random().toString(36).slice(2, 9);
+    let myName = "", myRoom = "", lastTs = 0, peers = [], tracers = [], syncLoop = null;
+    let me = { x: 0, z: 0, yaw: 0, hp: 100, alive: true, gun: "pistol", ammo: 15, swapsLeft: 0 };
+    const base = () => backendUrl.value.trim().replace(/\/+$/, "");
 
-      const peer = new Peer();
-      peer.on("open", (id) => {
-        myId = id;
-        hostConn = peer.connect("shot-room-" + code);
-        hostConn.on("open", () => {
-          hostConn.send({ type: "join", id: myId, name });
-          document.getElementById("joinBox").style.display = "none";
-          document.getElementById("gameBox").style.display = "block";
-          log(`已加入房間 ${code}，等待同步封包...`);
-        });
+    function equip(k, refill = true) {
+      me.gun = k; gunSelect.value = k;
+      if (refill) me.ammo = GUNS[k].mag;
+      renderHud();
+    }
 
-        hostConn.on("data", (pkt) => {
-          if (pkt.type === "kick" && pkt.targetId === myId) {
-            alert("你已被老師踢出房間！");
-            location.reload();
-          } else if (pkt.type === "hit") {
-            if (pkt.targetId === myId) {
-              hp = Math.max(0, hp + pkt.deltaHp);
-              document.getElementById("hpVal").textContent = hp;
-            }
-            log(`收到封包：${pkt.targetId} 血量變化 ${pkt.deltaHp}`);
-          } else if (pkt.type === "move") {
-            // 在這裡更新其他人 3D 模型的位置與朝向
-          }
-        });
+    function renderHud() {
+      hpText.textContent = me.hp;
+      ammoText.textContent = me.ammo;
+      gunText.textContent = GUNS[me.gun].name;
+      swapLeft.textContent = me.swapsLeft;
+      fireBtn.disabled = !me.alive || me.ammo <= 0;
+      swapBtn.disabled = me.alive || me.swapsLeft <= 0;
+    }
+
+    joinBtn.onclick = async () => {
+      myName = playerName.value.trim() || "玩家";
+      myRoom = roomCode.value.trim().toUpperCase();
+      if (!myRoom) return (joinMsg.textContent = "請輸入房間號碼");
+
+      const gift = keys[Math.floor(Math.random() * keys.length)];
+      equip(gift, true);
+
+      const res = await fetch(base() + "/api/room/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomCode: myRoom, playerId: myId, name: myName, gun: me.gun })
       });
+      const data = await res.json();
+      if (!data.ok) return (joinMsg.textContent = data.error || "加入失敗");
+
+      joinBox.style.display = "none";
+      gameBox.style.display = "block";
+      syncLoop = setInterval(syncState, 120);
+      requestAnimationFrame(draw);
     };
 
-    // 之後開火命中誰，就把 targetId 換成對方的 id
-    document.getElementById("hitSelfBtn").onclick = () => {
-      if (hostConn?.open) {
-        hostConn.send({ type: "hit", targetId: myId, deltaHp: -28 });
+    gunSelect.onchange = () => { if (me.alive) equip(gunSelect.value, false); };
+    swapBtn.onclick = () => {
+      if (me.alive || me.swapsLeft <= 0) return;
+      me.swapsLeft--; me.hp = 100; me.alive = true;
+      equip(gunSelect.value, true);
+    };
+
+    fireBtn.onclick = async () => {
+      if (!me.alive || me.ammo <= 0) return;
+      me.ammo--;
+      const dirX = Math.sin(me.yaw), dirZ = Math.cos(me.yaw);
+      let target = null;
+      for (const p of peers) {
+        if (p.id === myId || !p.alive) continue;
+        const dx = p.x - me.x, dz = p.z - me.z, dist = Math.hypot(dx, dz);
+        if (dist < 16 && (dx * dirX + dz * dirZ) / (dist || 1) > 0.9) { target = p; break; }
       }
+      tracers.push({ x1: me.x, z1: me.z, x2: me.x + dirX * 14, z2: me.z + dirZ * 14, ttl: 10 });
+      if (target) {
+        await fetch(base() + "/api/room/hit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roomCode: myRoom, targetId: target.id, deltaHp: -GUNS[me.gun].dmg, by: myId })
+        });
+      }
+      renderHud();
     };
 
-    function log(msg) { document.getElementById("log").textContent = msg; }
+    async function syncState() {
+      const res = await fetch(base() + "/api/room/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomCode: myRoom, role: "student", playerId: myId, name: myName,
+          x: me.x, z: me.z, yaw: me.yaw, hp: me.hp, alive: me.alive, gun: me.gun, sinceTs: lastTs
+        })
+      });
+      if (res.status === 403) {
+        clearInterval(syncLoop);
+        alert("你已被老師踢出房間！");
+        location.reload();
+        return;
+      }
+      const data = await res.json();
+      if (!data.ok) return;
+      peers = data.players || [];
+      lastTs = data.lastTs || lastTs;
+      for (const h of (data.hits || [])) {
+        if (h.targetId === myId && me.alive) {
+          me.hp = Math.max(0, me.hp + h.deltaHp);
+          if (me.hp === 0) { me.alive = false; me.swapsLeft = 1; }
+          renderHud();
+        }
+      }
+    }
+
+    const down = {};
+    window.onkeydown = (e) => down[e.code] = true;
+    window.onkeyup = (e) => down[e.code] = false;
+
+    const ctx = c.getContext("2d");
+    function draw() {
+      c.width = innerWidth; c.height = innerHeight;
+      if (me.alive) {
+        if (down["KeyW"]) { me.x += Math.sin(me.yaw) * 0.14; me.z += Math.cos(me.yaw) * 0.14; }
+        if (down["KeyS"]) { me.x -= Math.sin(me.yaw) * 0.14; me.z -= Math.cos(me.yaw) * 0.14; }
+        if (down["KeyA"]) me.yaw -= 0.05;
+        if (down["KeyD"]) me.yaw += 0.05;
+      }
+      ctx.fillStyle = "#080e1c"; ctx.fillRect(0, 0, c.width, c.height);
+      const cx = c.width / 2, cy = c.height / 2, scale = 28;
+      for (const p of peers) {
+        const px = cx + (p.x - me.x) * scale, py = cy + (p.z - me.z) * scale;
+        ctx.fillStyle = p.id === myId ? "#22c55e" : (p.alive ? "#ef4444" : "#475569");
+        ctx.beginPath(); ctx.arc(px, py, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(`${p.name} (${p.hp})`, px, py - 20);
+      }
+      for (let i = tracers.length - 1; i >= 0; i--) {
+        const t = tracers[i];
+        ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx + (t.x1 - me.x) * scale, cy + (t.z1 - me.z) * scale);
+        ctx.lineTo(cx + (t.x2 - me.x) * scale, cy + (t.z2 - me.z) * scale);
+        ctx.stroke();
+        if (--t.ttl <= 0) tracers.splice(i, 1);
+      }
+      requestAnimationFrame(draw);
+    }
   </script>
 </body>
 </html>
