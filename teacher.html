@@ -2,80 +2,157 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <title>老師房主 - shot</title>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>老師後台 - shot</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0b1120; color: #e2e8f0; padding: 24px; }
-    button, input { padding: 10px 14px; border-radius: 8px; border: 1px solid #3c507d; background: #162036; color: #fff; font-size: 15px; }
-    button { background: #2563eb; cursor: pointer; font-weight: 700; }
-    .code { font-size: 28px; color: #38bdf8; letter-spacing: 3px; font-weight: 800; }
-    .p-btn { margin: 6px; background: #0f172a; border: 1px solid #38bdf8; border-radius: 999px; }
-    .p-btn:hover { background: #991b1b; border-color: #f87171; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #0b1120; color: #e2e8f0; padding: 24px; }
+    .wrap { max-width: 900px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: #162036; border: 1px solid #2c3e66; border-radius: 14px; padding: 18px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    input, textarea, select, button { font-size: 14px; border-radius: 9px; border: 1px solid #3c507d; background: #0d1527; color: #fff; padding: 10px 12px; }
+    textarea { width: 100%; min-height: 70px; box-sizing: border-box; }
+    button { background: #2563eb; font-weight: 700; cursor: pointer; }
+    button.ok { background: #15803d; }
+    button.hidden, .hidden { display: none; }
+    .player-btn { margin: 4px; background: #0d1527; border: 1px solid #38bdf8; border-radius: 999px; }
+    .player-btn:hover { background: #991b1b; border-color: #f87171; }
+    .code { font-size: 26px; color: #38bdf8; font-weight: 800; letter-spacing: 4px; }
   </style>
 </head>
 <body>
-  <h2>老師房主（P2P 免後端）</h2>
-  <button id="openBtn">建立房間</button>
-  <p>房間號碼：<span id="roomCode" class="code">尚未建立</span></p>
-  <h3>已加入玩家（點一下踢出）</h3>
-  <div id="list">等待加入...</div>
+  <div class="wrap">
+    <div class="card">
+      <h2>1. 連線 Java 後端</h2>
+      <div class="row">
+        <input id="backendUrl" value="http://127.0.0.1:8787" style="flex:1;min-width:220px;" placeholder="Java 後端網址" />
+        <input id="pairCode" maxlength="6" style="width:140px;" placeholder="6 碼連線數字" />
+        <button id="pairBtn">連線配對</button>
+      </div>
+      <div id="pairMsg" style="margin-top:8px;color:#38bdf8;"></div>
+    </div>
+
+    <div id="teacherMain" class="hidden">
+      <div class="card">
+        <div class="row">
+          <button id="tabAuthor">出題（下載 .json）</button>
+          <button id="tabHost" class="ok">建立房間並出題（匯入 .json）</button>
+        </div>
+      </div>
+
+      <div id="authorBox" class="card">
+        <h3>出題工具</h3>
+        <textarea id="qText" placeholder="貼上題目"></textarea>
+        <div class="grid2" style="margin:10px 0;">
+          <input id="optA" placeholder="選項 A" /><input id="optB" placeholder="選項 B" />
+          <input id="optC" placeholder="選項 C" /><input id="optD" placeholder="選項 D" />
+        </div>
+        <div class="row">
+          <select id="correctOpt">
+            <option value="opt_A">正確：A</option><option value="opt_B">正確：B</option>
+            <option value="opt_C">正確：C</option><option value="opt_D">正確：D</option>
+          </select>
+          <button id="addQBtn">新增題目</button>
+          <button id="exportBtn" class="ok">下載題庫 .json</button>
+        </div>
+        <p>已出題數：<b id="qCount">0</b></p>
+      </div>
+
+      <div id="hostBox" class="card hidden">
+        <h3>建立房間（只能匯入 .json）</h3>
+        <div class="row">
+          <input type="file" id="jsonFile" accept=".json" />
+          <input id="roomCodeInput" maxlength="6" style="width:140px;" placeholder="自訂或留空自動生" />
+          <button id="createRoomBtn" class="ok" disabled>建立房間</button>
+        </div>
+        <p>房間號碼：<span id="roomCodeText" class="code">-</span></p>
+        <h4>在線玩家（點名字踢出）</h4>
+        <div id="playerList">尚未建立房間</div>
+      </div>
+    </div>
+  </div>
 
   <script>
-    let peer = null;
-    const conns = new Map(); // playerId -> { conn, name, hp }
+    let token = "", authorQs = [], hostQs = [], activeRoom = "", syncTimer = null, lastTs = 0;
+    const base = () => backendUrl.value.trim().replace(/\/+$/, "");
 
-    function broadcast(packet, exceptId = null) {
-      conns.forEach((info, id) => {
-        if (id !== exceptId && info.conn.open) info.conn.send(packet);
+    tabAuthor.onclick = () => { authorBox.classList.remove("hidden"); hostBox.classList.add("hidden"); };
+    tabHost.onclick = () => { hostBox.classList.remove("hidden"); authorBox.classList.add("hidden"); };
+
+    pairBtn.onclick = async () => {
+      const res = await fetch(base() + "/api/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pairCode: pairCode.value.trim() })
       });
-    }
-
-    function renderList() {
-      const box = document.getElementById("list");
-      if (!conns.size) { box.textContent = "等待加入..."; return; }
-      box.innerHTML = [...conns.entries()].map(([id, p]) =>
-        `<button class="p-btn" onclick="kick('${id}')">${p.name}（HP ${p.hp}）✕</button>`
-      ).join("");
-    }
-
-    window.kick = (id) => {
-      const p = conns.get(id);
-      if (!p) return;
-      p.conn.send({ type: "kick", targetId: id });
-      p.conn.close();
-      conns.delete(id);
-      broadcast({ type: "leave", id });
-      renderList();
+      const data = await res.json();
+      if (!data.ok) return (pairMsg.textContent = data.error || "配對失敗");
+      token = data.token;
+      pairMsg.textContent = "已連線 Java 後端！";
+      teacherMain.classList.remove("hidden");
     };
 
-    document.getElementById("openBtn").onclick = () => {
-      const code = String(Math.floor(100000 + Math.random() * 900000));
-      peer = new Peer("shot-room-" + code);
-      peer.on("open", () => {
-        document.getElementById("roomCode").textContent = code;
-      });
+    addQBtn.onclick = () => {
+      const opts = ["A","B","C","D"].map(k => ({ id: "opt_" + k, text: document.getElementById("opt"+k).value.trim() }));
+      if (!qText.value.trim() || opts.some(o => !o.text)) return alert("請填寫完整題目與 ABCD");
+      authorQs.push({ id: "q_" + Date.now() + "_" + authorQs.length, text: qText.value.trim(), options: opts, correctOptionId: correctOpt.value });
+      qText.value = optA.value = optB.value = optC.value = optD.value = "";
+      qCount.textContent = authorQs.length;
+    };
 
-      peer.on("connection", (conn) => {
-        const pid = conn.peer;
-        conn.on("data", (pkt) => {
-          if (pkt.type === "join") {
-            conns.set(pid, { conn, name: pkt.name, hp: 100 });
-            renderList();
-          } else if (pkt.type === "hit") {
-            const target = conns.get(pkt.targetId);
-            if (target) target.hp = Math.max(0, target.hp + pkt.deltaHp);
-            broadcast(pkt); // 轉發中彈封包給所有人
-            renderList();
-          } else if (pkt.type === "move") {
-            broadcast(pkt, pid); // 轉發位置給其他人
-          }
-        });
-        conn.on("close", () => {
-          conns.delete(pid);
-          broadcast({ type: "leave", id: pid });
-          renderList();
-        });
+    exportBtn.onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ questions: authorQs }, null, 2)], { type: "application/json" }));
+      a.download = "quiz-bank.json";
+      a.click();
+    };
+
+    jsonFile.onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const parsed = JSON.parse(await file.text());
+      hostQs = Array.isArray(parsed.questions) ? parsed.questions : [];
+      createRoomBtn.disabled = hostQs.length === 0;
+      alert(`已匯入 ${hostQs.length} 題`);
+    };
+
+    createRoomBtn.onclick = async () => {
+      const res = await fetch(base() + "/api/room/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Teacher-Token": token },
+        body: JSON.stringify({ roomCode: roomCodeInput.value.trim(), questions: hostQs })
       });
+      const data = await res.json();
+      if (!data.ok) return alert(data.error || "建房失敗");
+      activeRoom = data.roomCode;
+      roomCodeText.textContent = activeRoom;
+      lastTs = 0;
+      clearInterval(syncTimer);
+      syncTimer = setInterval(pollRoom, 800);
+    };
+
+    async function pollRoom() {
+      if (!activeRoom) return;
+      const res = await fetch(base() + "/api/room/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomCode: activeRoom, role: "teacher", sinceTs: lastTs })
+      });
+      const data = await res.json();
+      if (!data.ok) return;
+      lastTs = data.lastTs || lastTs;
+      const list = data.players || [];
+      playerList.innerHTML = list.length
+        ? list.map(p => `<button class="player-btn" onclick="kick('${p.id}')">${p.name}（HP ${p.hp}）✕</button>`).join("")
+        : "目前沒有學生在線";
+    }
+
+    window.kick = async (playerId) => {
+      await fetch(base() + "/api/room/kick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Teacher-Token": token },
+        body: JSON.stringify({ roomCode: activeRoom, playerId })
+      });
+      pollRoom();
     };
   </script>
 </body>
