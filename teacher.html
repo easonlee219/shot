@@ -2,232 +2,81 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>老師後台 - shot</title>
+  <title>老師房主 - shot</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
-    :root { --bg: #0b1120; --card: #162036; --line: #2c3e66; --accent: #3b82f6; --text: #e2e8f0; --muted: #94a3b8; --ok: #22c55e; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 24px; }
-    .wrap { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
-    h1, h2, h3 { margin: 0 0 10px; }
-    .muted { color: var(--muted); font-size: 13px; }
-    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    input, textarea, select, button { font-size: 14px; border-radius: 9px; border: 1px solid #3c507d; background: #0d1527; color: var(--text); padding: 10px 12px; }
-    textarea { width: 100%; min-height: 76px; resize: vertical; }
-    input[type="text"] { width: 100%; }
-    button { background: var(--accent); border-color: #60a5fa; font-weight: 700; cursor: pointer; }
-    button.secondary { background: #334155; border-color: #64748b; }
-    button.ok { background: #15803d; border-color: #22c55e; }
-    button.danger { background: #991b1b; border-color: #ef4444; padding: 6px 10px; font-size: 12px; }
-    .tab-btn { flex: 1; padding: 12px; font-size: 15px; background: #1e293b; border-color: #475569; }
-    .tab-btn.active { background: var(--accent); border-color: #60a5fa; }
-    .hidden { display: none; }
-    .code-box { font-size: 28px; font-weight: 800; letter-spacing: 4px; color: #38bdf8; background: #0d1527; border: 1px dashed #38bdf8; padding: 12px 18px; border-radius: 10px; display: inline-block; }
-    .q-item { background: #0d1527; border: 1px solid #263554; border-radius: 10px; padding: 12px; margin-top: 8px; display: flex; justify-content: space-between; gap: 12px; }
-    .badge { display: inline-block; background: #1e3a8a; color: #bfdbfe; padding: 2px 8px; border-radius: 999px; font-size: 12px; margin-right: 6px; }
-    @media (max-width: 680px) { .grid2 { grid-template-columns: 1fr; } }
+    body { font-family: system-ui, sans-serif; background: #0b1120; color: #e2e8f0; padding: 24px; }
+    button, input { padding: 10px 14px; border-radius: 8px; border: 1px solid #3c507d; background: #162036; color: #fff; font-size: 15px; }
+    button { background: #2563eb; cursor: pointer; font-weight: 700; }
+    .code { font-size: 28px; color: #38bdf8; letter-spacing: 3px; font-weight: 800; }
+    .p-btn { margin: 6px; background: #0f172a; border: 1px solid #38bdf8; border-radius: 999px; }
+    .p-btn:hover { background: #991b1b; border-color: #f87171; }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h1>老師後台</h1>
-      <div class="muted">學生入口：<code>https://easonlee219.github.io/shot/student.html</code></div>
-      <div class="row" style="margin-top:14px;">
-        <button id="tabAuthor" class="tab-btn active">1. 出題（下載 .json）</button>
-        <button id="tabHost" class="tab-btn">2. 建立房間並出題（匯入 .json）</button>
-      </div>
-    </div>
-
-    <!-- 分頁 1：出題 -->
-    <div id="authorView" class="card">
-      <h2>出題工具</h2>
-      <div class="muted" style="margin-bottom:10px;">做好題目後按「下載題庫 .json」，下次就能在「建立房間並出題」直接匯入使用。</div>
-      <textarea id="qText" placeholder="貼上題目文字..."></textarea>
-      <div class="grid2" style="margin-top:10px;">
-        <input type="text" id="optA" placeholder="選項 A" />
-        <input type="text" id="optB" placeholder="選項 B" />
-        <input type="text" id="optC" placeholder="選項 C" />
-        <input type="text" id="optD" placeholder="選項 D" />
-      </div>
-      <div class="row" style="margin-top:12px;">
-        <label>正確答案：
-          <select id="correctOpt">
-            <option value="opt_A">A</option>
-            <option value="opt_B">B</option>
-            <option value="opt_C">C</option>
-            <option value="opt_D">D</option>
-          </select>
-        </label>
-        <button id="btnAddQ">新增題目</button>
-        <button id="btnExport" class="ok">下載題庫 .json</button>
-      </div>
-      <h3 style="margin-top:16px;">目前已出題數：<span id="qCount">0</span></h3>
-      <div id="qList"></div>
-    </div>
-
-    <!-- 分頁 2：建立房間並出題（只能匯入 .json） -->
-    <div id="hostView" class="card hidden">
-      <h2>建立房間並出題</h2>
-      <div class="muted" style="margin-bottom:12px;">這個模式只能透過匯入先前下載的 <code>.json</code> 題庫來快速開房。</div>
-      <div class="row">
-        <label style="cursor:pointer;">
-          <span style="display:inline-block;padding:10px 14px;border-radius:9px;background:#334155;border:1px solid #64748b;font-size:14px;font-weight:700;">匯入 .json 題庫</span>
-          <input id="fileImport" type="file" accept=".json" hidden />
-        </label>
-        <span id="importStatus" class="muted">尚未匯入題庫</span>
-      </div>
-      <div style="margin-top:14px;">
-        <button id="btnCreateRoom" class="ok" disabled>建立房間並產生房間密碼</button>
-      </div>
-      <div id="roomPanel" class="hidden" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line);">
-        <div class="row">
-          <div>
-            <div class="muted">房間密碼：</div>
-            <div class="code-box" id="roomCodeText">------</div>
-          </div>
-          <div style="display:grid;gap:8px;">
-            <button id="btnCopyCode" class="secondary">複製房間密碼</button>
-            <button id="btnCopyStudentUrl" class="secondary">複製學生直連網址</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+  <h2>老師房主（P2P 免後端）</h2>
+  <button id="openBtn">建立房間</button>
+  <p>房間號碼：<span id="roomCode" class="code">尚未建立</span></p>
+  <h3>已加入玩家（點一下踢出）</h3>
+  <div id="list">等待加入...</div>
 
   <script>
-    window.addEventListener("beforeunload", (e) => {
-      if (authorQuestions.length > 0 || hostQuestions.length > 0) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    });
+    let peer = null;
+    const conns = new Map(); // playerId -> { conn, name, hp }
 
-    let authorQuestions = [];
-    let hostQuestions = [];
-    let activeRoomCode = "";
-    const channel = ("BroadcastChannel" in window) ? new BroadcastChannel("classroom_quiz_3d") : null;
-
-    // 切換分頁
-    const tabAuthor = document.getElementById("tabAuthor");
-    const tabHost = document.getElementById("tabHost");
-    const authorView = document.getElementById("authorView");
-    const hostView = document.getElementById("hostView");
-
-    tabAuthor.onclick = () => {
-      tabAuthor.classList.add("active"); tabHost.classList.remove("active");
-      authorView.classList.remove("hidden"); hostView.classList.add("hidden");
-    };
-    tabHost.onclick = () => {
-      tabHost.classList.add("active"); tabAuthor.classList.remove("active");
-      hostView.classList.remove("hidden"); authorView.classList.add("hidden");
-    };
-
-    function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-    }
-
-    function renderAuthorList() {
-      document.getElementById("qCount").textContent = authorQuestions.length;
-      const list = document.getElementById("qList");
-      if (!authorQuestions.length) {
-        list.innerHTML = `<div class="muted">目前尚未新增題目。</div>`;
-        return;
-      }
-      list.innerHTML = authorQuestions.map((q, idx) => `
-        <div class="q-item">
-          <div>
-            <div><span class="badge">#${idx + 1}</span><b>${escapeHtml(q.text)}</b></div>
-            <div class="muted" style="margin-top:4px;">${q.options.map(o => `${o.id.replace("opt_", "")}: ${escapeHtml(o.text)}`).join(" ｜ ")}（答案：${q.correctOptionId.replace("opt_", "")}）</div>
-          </div>
-          <button class="danger" onclick="removeAuthorQ('${q.id}')">刪除</button>
-        </div>
-      `).join("");
-    }
-
-    window.removeAuthorQ = (id) => {
-      authorQuestions = authorQuestions.filter(q => q.id !== id);
-      renderAuthorList();
-    };
-
-    document.getElementById("btnAddQ").onclick = () => {
-      const text = document.getElementById("qText").value.trim();
-      const opts = ["A", "B", "C", "D"].map(k => ({ id: "opt_" + k, text: document.getElementById("opt" + k).value.trim() }));
-      if (!text || opts.some(o => !o.text)) return alert("請填寫完整題目與 ABCD 選項！");
-      authorQuestions.push({
-        id: "q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-        text,
-        options: opts,
-        correctOptionId: document.getElementById("correctOpt").value
+    function broadcast(packet, exceptId = null) {
+      conns.forEach((info, id) => {
+        if (id !== exceptId && info.conn.open) info.conn.send(packet);
       });
-      document.getElementById("qText").value = "";
-      ["A", "B", "C", "D"].forEach(k => document.getElementById("opt" + k).value = "");
-      renderAuthorList();
-    };
-
-    document.getElementById("btnExport").onclick = () => {
-      if (!authorQuestions.length) return alert("請先新增至少 1 題再下載！");
-      const blob = new Blob([JSON.stringify({ questions: authorQuestions }, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "quiz-bank.json";
-      a.click();
-    };
-
-    // 建立房間（僅接受匯入 .json）
-    document.getElementById("fileImport").onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        const parsed = JSON.parse(await file.text());
-        if (!Array.isArray(parsed.questions) || !parsed.questions.length) throw new Error("JSON 內沒有有效的 questions");
-        hostQuestions = parsed.questions;
-        document.getElementById("importStatus").textContent = `已匯入 ${hostQuestions.length} 題（${file.name}）`;
-        document.getElementById("btnCreateRoom").disabled = false;
-      } catch (err) {
-        hostQuestions = [];
-        document.getElementById("importStatus").textContent = "匯入失敗：" + err.message;
-        document.getElementById("btnCreateRoom").disabled = true;
-      }
-    };
-
-    function genCode() {
-      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      let out = "";
-      for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
-      return out;
     }
 
-    function buildStudentUrl(code) {
-      const base = location.href.replace(/teacher\.html.*$/i, "student.html");
-      const payload = btoa(unescape(encodeURIComponent(JSON.stringify({ roomCode: code, questions: hostQuestions }))));
-      return `${base}?room=${encodeURIComponent(code)}#${payload}`;
+    function renderList() {
+      const box = document.getElementById("list");
+      if (!conns.size) { box.textContent = "等待加入..."; return; }
+      box.innerHTML = [...conns.entries()].map(([id, p]) =>
+        `<button class="p-btn" onclick="kick('${id}')">${p.name}（HP ${p.hp}）✕</button>`
+      ).join("");
     }
 
-    document.getElementById("btnCreateRoom").onclick = () => {
-      if (!hostQuestions.length) return alert("請先匯入 .json 題庫！");
-      activeRoomCode = genCode();
-      const roomData = { roomCode: activeRoomCode, questions: hostQuestions, createdAt: Date.now() };
-      localStorage.setItem("quiz_room_" + activeRoomCode, JSON.stringify(roomData));
-      if (channel) channel.postMessage({ type: "ROOM_CREATED", data: roomData });
-
-      document.getElementById("roomCodeText").textContent = activeRoomCode;
-      document.getElementById("roomPanel").classList.remove("hidden");
+    window.kick = (id) => {
+      const p = conns.get(id);
+      if (!p) return;
+      p.conn.send({ type: "kick", targetId: id });
+      p.conn.close();
+      conns.delete(id);
+      broadcast({ type: "leave", id });
+      renderList();
     };
 
-    document.getElementById("btnCopyCode").onclick = () => {
-      navigator.clipboard.writeText(activeRoomCode);
-      alert("已複製房間密碼：" + activeRoomCode);
-    };
+    document.getElementById("openBtn").onclick = () => {
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      peer = new Peer("shot-room-" + code);
+      peer.on("open", () => {
+        document.getElementById("roomCode").textContent = code;
+      });
 
-    document.getElementById("btnCopyStudentUrl").onclick = () => {
-      navigator.clipboard.writeText(buildStudentUrl(activeRoomCode));
-      alert("已複製學生直連網址！");
+      peer.on("connection", (conn) => {
+        const pid = conn.peer;
+        conn.on("data", (pkt) => {
+          if (pkt.type === "join") {
+            conns.set(pid, { conn, name: pkt.name, hp: 100 });
+            renderList();
+          } else if (pkt.type === "hit") {
+            const target = conns.get(pkt.targetId);
+            if (target) target.hp = Math.max(0, target.hp + pkt.deltaHp);
+            broadcast(pkt); // 轉發中彈封包給所有人
+            renderList();
+          } else if (pkt.type === "move") {
+            broadcast(pkt, pid); // 轉發位置給其他人
+          }
+        });
+        conn.on("close", () => {
+          conns.delete(pid);
+          broadcast({ type: "leave", id: pid });
+          renderList();
+        });
+      });
     };
-
-    renderAuthorList();
   </script>
 </body>
 </html>
