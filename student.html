@@ -2,309 +2,73 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>加入戰場 - 課堂 3D 答題</title>
+  <title>加入戰場 - shot</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
-    :root { --bg: #070b14; --card: #121a2d; --line: #28385c; --accent: #2563eb; --text: #e2e8f0; --muted: #94a3b8; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: grid; place-items: center; padding: 16px; }
-    .join-card { width: min(400px, 94vw); background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px; text-align: center; }
-    .game-wrap { width: min(980px, 96vw); display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
-    input, select, button { width: 100%; margin-top: 10px; padding: 11px 12px; border-radius: 9px; border: 1px solid #3c507d; background: #0a1020; color: #f8fafc; font-size: 15px; }
-    button { background: var(--accent); border-color: #60a5fa; font-weight: 700; cursor: pointer; }
-    button.secondary { background: #334155; border-color: #64748b; }
-    button.warn { background: #b45309; border-color: #f59e0b; }
-    button:disabled { opacity: .45; cursor: not-allowed; }
-    canvas { width: 100%; height: 260px; display: block; background: radial-gradient(circle at 50% 45%, #1e293b 0%, #060913 100%); border-radius: 10px; border: 1px solid #263554; }
-    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; font-size: 13px; }
-    .pill { background: #0a1020; border: 1px solid #253352; border-radius: 8px; padding: 8px 10px; }
-    .opt-btn { text-align: left; background: #0a1020; border-color: #334155; margin-top: 8px; font-weight: 500; }
-    .opt-btn:hover { border-color: #60a5fa; }
-    .log { margin-top: 10px; font-size: 13px; color: #38bdf8; min-height: 20px; }
-    @media (max-width: 760px) { .game-wrap { grid-template-columns: 1fr; } }
+    body { font-family: system-ui, sans-serif; background: #070b14; color: #e2e8f0; padding: 24px; }
+    input, button { padding: 10px 12px; border-radius: 8px; border: 1px solid #3c507d; background: #121a2d; color: #fff; font-size: 15px; margin: 4px 0; }
+    button { background: #2563eb; cursor: pointer; font-weight: 700; }
+    #log { margin-top: 12px; font-size: 14px; color: #38bdf8; }
   </style>
 </head>
 <body>
-  <!-- 學生唯一入口：輸入房間密碼加入戰場 -->
-  <div class="join-card" id="joinView">
-    <h1 style="margin:0 0 8px;">加入戰場</h1>
-    <div style="color:var(--muted);font-size:13px;margin-bottom:12px;">輸入老師給的房間密碼直接進場</div>
-    <input id="roomCodeInput" placeholder="輸入 6 碼房間密碼" autocomplete="off" style="text-align:center;letter-spacing:3px;font-weight:700;" />
+  <div id="joinBox">
+    <h2>加入戰場</h2>
+    <input id="myName" placeholder="輸入你的名字" />
+    <input id="roomInput" placeholder="輸入 6 碼房號" />
     <button id="joinBtn">加入戰場</button>
-    <div class="log" id="joinMsg"></div>
   </div>
 
-  <!-- 戰場與答題畫面 -->
-  <div class="game-wrap" id="battleView" style="display:none;">
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <b>房間：<span id="roomLabel"></span></b>
-        <span style="font-size:12px;color:var(--muted);">3D 武器預覽</span>
-      </div>
-      <canvas id="weaponCanvas"></canvas>
-      <div class="stats">
-        <div class="pill">生命值 HP：<b id="hpVal">100</b></div>
-        <div class="pill">目前槍枝：<b id="gunVal">-</b></div>
-        <div class="pill">彈藥：<b id="ammoVal">0/0</b>（備彈 <span id="reserveVal">0</span>）</div>
-        <div class="pill">單發傷害：<b id="dmgVal">0</b></div>
-      </div>
-      <select id="gunSelect"></select>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-        <button id="fireBtn">開火射擊</button>
-        <button id="reloadBtn" class="secondary">換彈匣</button>
-      </div>
-      <button id="deathSwapBtn" class="warn" disabled>死亡後換槍重生（可用次數：<span id="swapLeft">0</span>）</button>
-      <div class="log" id="battleLog"></div>
-    </div>
-
-    <div class="card">
-      <h3 style="margin:0 0 6px;">答題補彈（答對自動補滿子彈）</h3>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">題目與選項隨機排列，固定 ID 自動對答案</div>
-      <div id="quizBox"></div>
-      <div class="log" id="quizLog"></div>
-    </div>
+  <div id="gameBox" style="display:none;">
+    <h3>HP：<span id="hpVal">100</span> ｜ 槍枝：<span id="gunVal">AssaultRifle2_1</span></h3>
+    <button id="hitSelfBtn">測試：傳送中彈封包（-28 HP）</button>
+    <div id="log"></div>
   </div>
 
   <script>
-    window.addEventListener("beforeunload", (e) => {
-      e.preventDefault();
-      e.returnValue = "";
-    });
-
-    // 對應使用者 GLB 的三把槍數值與材質色
-    const WEAPONS = {
-      pistol:  { name: "Pistol_02",        mag: 15, reserve: 60,  dmg: 22,  color: "#94a3b8", dark: "#1e293b", type: "pistol"  },
-      assault: { name: "AssaultRifle2_1",  mag: 30, reserve: 120, dmg: 28,  color: "#334155", dark: "#0f172a", type: "assault" },
-      shotgun: { name: "Shotgun_SawedOff", mag: 6,  reserve: 24,  dmg: 108, color: "#78350f", dark: "#292524", type: "shotgun" }
-    };
-    const GUN_KEYS = Object.keys(WEAPONS);
-
-    let roomCode = "";
-    let questions = [];
-    let qQueue = [];
-    let currentQ = null;
-
-    let hp = 100;
-    let alive = true;
-    let gunKey = "pistol";
-    let ammo = 15;
-    let reserve = 60;
-    let swapsLeft = 0;
-
-    // 預填網址參數 ?room=XXXX
-    const params = new URLSearchParams(location.search);
-    if (params.get("room")) {
-      document.getElementById("roomCodeInput").value = params.get("room").toUpperCase();
-    }
-
-    const gunSelect = document.getElementById("gunSelect");
-    GUN_KEYS.forEach(k => {
-      const opt = document.createElement("option");
-      opt.value = k;
-      opt.textContent = `${WEAPONS[k].name}（彈匣 ${WEAPONS[k].mag} / 傷害 ${WEAPONS[k].dmg}）`;
-      gunSelect.appendChild(opt);
-    });
-
-    function decodeHashRoom() {
-      if (!location.hash || location.hash.length < 2) return null;
-      try {
-        const raw = decodeURIComponent(escape(atob(location.hash.slice(1))));
-        return JSON.parse(raw);
-      } catch {
-        return null;
-      }
-    }
-
-    function loadRoomQuestions(code) {
-      const fromHash = decodeHashRoom();
-      if (fromHash && fromHash.roomCode === code && Array.isArray(fromHash.questions)) {
-        return fromHash.questions;
-      }
-      const fromLocal = localStorage.getItem("quiz_room_" + code);
-      if (fromLocal) {
-        try {
-          const parsed = JSON.parse(fromLocal);
-          if (Array.isArray(parsed.questions)) return parsed.questions;
-        } catch {}
-      }
-      // 若為跨裝置且無 hash，提供備用示範題以免卡死
-      return null;
-    }
-
-    function equipGun(k, fullAmmo = true) {
-      gunKey = k;
-      gunSelect.value = k;
-      if (fullAmmo) {
-        ammo = WEAPONS[k].mag;
-        reserve = WEAPONS[k].reserve;
-      }
-      renderHud();
-    }
-
-    function renderHud() {
-      const g = WEAPONS[gunKey];
-      document.getElementById("hpVal").textContent = hp;
-      document.getElementById("gunVal").textContent = g.name;
-      document.getElementById("ammoVal").textContent = `${ammo}/${g.mag}`;
-      document.getElementById("reserveVal").textContent = reserve;
-      document.getElementById("dmgVal").textContent = g.dmg;
-      document.getElementById("swapLeft").textContent = swapsLeft;
-      document.getElementById("fireBtn").disabled = !alive || ammo <= 0;
-      document.getElementById("reloadBtn").disabled = !alive || reserve <= 0 || ammo === g.mag;
-      document.getElementById("deathSwapBtn").disabled = alive || swapsLeft <= 0;
-    }
-
-    function shuffle(arr) {
-      const a = arr.slice();
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
-    }
-
-    function nextQuestion() {
-      if (!questions.length) {
-        document.getElementById("quizBox").innerHTML = "目前房間沒有題目。";
-        return;
-      }
-      if (!qQueue.length) qQueue = shuffle(questions);
-      currentQ = qQueue.pop();
-      const shuffledOpts = shuffle(currentQ.options);
-      document.getElementById("quizBox").innerHTML =
-        `<div style="font-weight:700;margin-bottom:8px;">${currentQ.text}</div>` +
-        shuffledOpts.map(o => `<button class="opt-btn" onclick="answerQ('${currentQ.id}','${o.id}')">${o.text}</button>`).join("");
-    }
-
-    window.answerQ = (qId, selectedOptId) => {
-      if (!currentQ || currentQ.id !== qId) return;
-      const ok = selectedOptId === currentQ.correctOptionId;
-      if (ok) {
-        ammo = WEAPONS[gunKey].mag;
-        reserve += WEAPONS[gunKey].mag;
-        document.getElementById("quizLog").textContent = "✅ 答對了！彈匣已補滿並獲得備彈！";
-      } else {
-        document.getElementById("quizLog").textContent = "❌ 答錯了，再接再厲！";
-      }
-      renderHud();
-      nextQuestion();
-    };
+    let myId = "", hp = 100, hostConn = null;
 
     document.getElementById("joinBtn").onclick = () => {
-      const code = document.getElementById("roomCodeInput").value.trim().toUpperCase();
-      if (!code) {
-        document.getElementById("joinMsg").textContent = "請輸入房間密碼！";
-        return;
-      }
-      const loaded = loadRoomQuestions(code);
-      if (!loaded) {
-        document.getElementById("joinMsg").textContent = "找不到此房間題庫，請確認房間密碼，或使用老師給的直連網址。";
-        return;
-      }
-      roomCode = code;
-      questions = loaded;
-      document.getElementById("roomLabel").textContent = roomCode;
-      document.getElementById("joinView").style.display = "none";
-      document.getElementById("battleView").style.display = "grid";
+      const name = document.getElementById("myName").value.trim() || "玩家";
+      const code = document.getElementById("roomInput").value.trim();
+      if (!code) return alert("請輸入房號");
 
-      const gift = GUN_KEYS[Math.floor(Math.random() * GUN_KEYS.length)];
-      equipGun(gift, true);
-      document.getElementById("battleLog").textContent = `已隨機附贈 ${WEAPONS[gift].name}！你可以自由切換或開火。`;
-      nextQuestion();
+      const peer = new Peer();
+      peer.on("open", (id) => {
+        myId = id;
+        hostConn = peer.connect("shot-room-" + code);
+        hostConn.on("open", () => {
+          hostConn.send({ type: "join", id: myId, name });
+          document.getElementById("joinBox").style.display = "none";
+          document.getElementById("gameBox").style.display = "block";
+          log(`已加入房間 ${code}，等待同步封包...`);
+        });
+
+        hostConn.on("data", (pkt) => {
+          if (pkt.type === "kick" && pkt.targetId === myId) {
+            alert("你已被老師踢出房間！");
+            location.reload();
+          } else if (pkt.type === "hit") {
+            if (pkt.targetId === myId) {
+              hp = Math.max(0, hp + pkt.deltaHp);
+              document.getElementById("hpVal").textContent = hp;
+            }
+            log(`收到封包：${pkt.targetId} 血量變化 ${pkt.deltaHp}`);
+          } else if (pkt.type === "move") {
+            // 在這裡更新其他人 3D 模型的位置與朝向
+          }
+        });
+      });
     };
 
-    gunSelect.onchange = () => {
-      if (!alive) return;
-      equipGun(gunSelect.value, false);
-      document.getElementById("battleLog").textContent = `已切換成 ${WEAPONS[gunKey].name}。`;
-    };
-
-    document.getElementById("fireBtn").onclick = () => {
-      if (!alive || ammo <= 0) return;
-      ammo--;
-      recoil = 1;
-      // 模擬交戰受擊：HP 歸零時獲得 1 次死亡後換槍機會
-      const incoming = 25;
-      hp = Math.max(0, hp - incoming);
-      if (hp === 0) {
-        alive = false;
-        swapsLeft = 1;
-        document.getElementById("battleLog").textContent = "💀 你陣亡了！現在可以使用「死亡後換槍重生」。";
-      } else {
-        document.getElementById("battleLog").textContent = `開火！造成 ${WEAPONS[gunKey].dmg} 傷害（剩餘 ${ammo} 發）`;
+    // 之後開火命中誰，就把 targetId 換成對方的 id
+    document.getElementById("hitSelfBtn").onclick = () => {
+      if (hostConn?.open) {
+        hostConn.send({ type: "hit", targetId: myId, deltaHp: -28 });
       }
-      renderHud();
     };
 
-    document.getElementById("reloadBtn").onclick = () => {
-      if (!alive) return;
-      const need = WEAPONS[gunKey].mag - ammo;
-      const take = Math.min(need, reserve);
-      ammo += take;
-      reserve -= take;
-      document.getElementById("battleLog").textContent = `換彈完成，補充 ${take} 發。`;
-      renderHud();
-    };
-
-    document.getElementById("deathSwapBtn").onclick = () => {
-      if (alive || swapsLeft <= 0) return;
-      swapsLeft--;
-      hp = 100;
-      alive = true;
-      equipGun(gunSelect.value, true);
-      document.getElementById("battleLog").textContent = `已重生並換槍為 ${WEAPONS[gunKey].name}！`;
-    };
-
-    // 簡易 3D 線框/方塊槍枝預覽（零外部依賴，離線直接顯示）
-    const canvas = document.getElementById("weaponCanvas");
-    const ctx = canvas.getContext("2d");
-    let angle = 0, recoil = 0;
-
-    function drawWeapon() {
-      canvas.width = canvas.clientWidth;
-      canvas.height = canvas.clientHeight;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      angle += 0.015;
-      recoil *= 0.85;
-      const cx = canvas.width / 2 - recoil * 18;
-      const cy = canvas.height / 2 + 10;
-      const g = WEAPONS[gunKey];
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(Math.sin(angle) * 0.06 - recoil * 0.14);
-
-      if (g.type === "pistol") {
-        ctx.fillStyle = g.dark; ctx.fillRect(-35, 0, 26, 62);
-        ctx.fillStyle = g.color; ctx.fillRect(-45, -24, 95, 28);
-        ctx.fillStyle = "#e2e8f0"; ctx.fillRect(36, -28, 8, 6);
-      } else if (g.type === "assault") {
-        ctx.fillStyle = g.dark; ctx.fillRect(-130, -14, 52, 34);
-        ctx.fillStyle = g.color; ctx.fillRect(-78, -24, 155, 34);
-        ctx.fillStyle = g.dark; ctx.fillRect(77, -14, 65, 12);
-        ctx.fillRect(-12, 10, 24, 56);
-        ctx.fillRect(-52, 10, 20, 42);
-      } else {
-        ctx.fillStyle = g.color; ctx.fillRect(-105, -6, 64, 34);
-        ctx.fillStyle = g.dark; ctx.fillRect(-42, -22, 130, 26);
-        ctx.fillStyle = "#475569"; ctx.fillRect(88, -20, 28, 22);
-        ctx.fillStyle = g.color; ctx.fillRect(10, 4, 48, 16);
-      }
-
-      if (recoil > 0.35) {
-        ctx.fillStyle = "#fbbf24";
-        ctx.beginPath();
-        const mx = g.type === "pistol" ? 60 : (g.type === "assault" ? 150 : 124);
-        ctx.arc(mx, -10, 14 * recoil, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-
-      requestAnimationFrame(drawWeapon);
-    }
-    drawWeapon();
+    function log(msg) { document.getElementById("log").textContent = msg; }
   </script>
 </body>
 </html>
