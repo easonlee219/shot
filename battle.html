@@ -58,7 +58,6 @@
       background: var(--panel); border: 1px solid var(--line); color: #f8fafc;
     }
     .chip-btn.gold { background: #15803d; border-color: #86efac; }
-    .chip-btn.warn { background: #b45309; border-color: #fcd34d; }
 
     #cross {
       position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
@@ -139,12 +138,12 @@
   <div id="hud">
     <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;">
       <span>HP <span id="hpTxt">100</span></span>
-      <span>彈匣 <span id="magTxt">30</span> / 換彈匣 <span id="spareMagTxt">1</span></span>
+      <span>彈匣 <span id="magTxt">30</span> / 備用匣 <span id="spareMagTxt">0</span></span>
     </div>
     <div class="bar"><i id="hpBar"></i></div>
     <div class="hud-row">
       <span>護盾 <b id="shieldTxt">否</b></span>
-      <span>圈內答對 <b id="dropOkTxt">0</b>/5</span>
+      <span>禮圈抽題 <b id="dropOkTxt">0</b>/5</span>
       <span>姿態 <b id="poseTxt">站立</b></span>
       <span>感應 <b id="trigTxt">關</b></span>
     </div>
@@ -152,8 +151,7 @@
 
   <div id="topRight">
     <button class="chip-btn" id="reloadBtn">換彈 (R)</button>
-    <button class="chip-btn warn" id="testDeathBtn">模擬死亡掉禮</button>
-    <button class="chip-btn gold" id="dropQuizBtn">禮圈答題</button>
+    <button class="chip-btn gold" id="dropQuizBtn">禮圈抽題</button>
     <button class="chip-btn" id="toggleTouchBtn">觸控鍵</button>
   </div>
 
@@ -178,7 +176,6 @@
     <div class="slot" id="adrSlot">腎上腺素 30s</div>
   </div>
 
-  <!-- 換彈答題 / 禮圈 5 題彈窗 -->
   <div id="qModal" class="modal">
     <div class="card">
       <div id="qBadge" style="font-size:12px;color:#93c5fd;margin-bottom:4px;"></div>
@@ -187,12 +184,11 @@
     </div>
   </div>
 
-  <!-- 禮物空降 5 題完成後選獎 -->
   <div id="rewardModal" class="modal">
     <div class="card">
-      <div style="font-size:16px;font-weight:800;color:#fde047;">🎁 禮物空降 5 題完成！選擇最終獎勵</div>
+      <div style="font-size:16px;font-weight:800;color:#fde047;">禮物護盾 5 題完成！選擇最終獎勵</div>
       <button class="pick" id="pickGod">1. 神槍空投（解鎖 [3] 50 傷）</button>
-      <button class="pick" id="pickSpareMag">2. 預購／持有備用換彈匣（+2 個，免題換彈）</button>
+      <button class="pick" id="pickSpareMag">2. 持有備用換彈匣（+2 個，換彈免做題）</button>
       <button class="pick" id="pickDonut">3. 甜甜圈組（+2 個，右鍵/點擊回血）</button>
       <button class="pick" id="pickAdr">4. 30 秒腎上腺素加速</button>
     </div>
@@ -227,15 +223,14 @@ connMeta.textContent = `主機 IP：${ip || "未填"} ｜ 房號：${room || "�
 const DMG = { 1: 24, 2: 32, 3: 50 };
 const COOLDOWN = { 1: 120, 2: 210, 3: 340 };
 const MAG_SIZE = { 1: 30, 2: 12, 3: 6 };
-const SPREAD = { 1: 0.018, 2: 0.01, 3: 0.035 };
 
-let ws = null, pid = null, questions = [], qIdx = 0;
-let hp = 100, mag = 30, spareMags = 1, weapon = 1, hasGod = false;
+let ws = null, pid = null, rawQuestions = [], qBag = [];
+let hp = 100, mag = 30, spareMags = 0, weapon = 1, hasGod = false;
 let donuts = 1, adrUntil = 0, reloadUntil = 0;
 let pose = "stand", slideDirX = 0, slideDirZ = 0, slideEnd = 0;
 let trigOn = false, firing = false, lastShot = 0, recoil = 0, flashTimer = 0;
 let vy = 0, grounded = true, yaw = 0, pitch = 0;
-let pendingQuizType = null; // "reload" | "drop"
+let pendingQuizType = null, activeZoneForQuiz = null;
 
 function showBanner(text, ms = 2400) {
   banner.textContent = text;
@@ -265,9 +260,12 @@ sun.position.set(28, 46, 22); sun.castShadow = true; scene.add(sun);
 
 const floor = new THREE.Mesh(new THREE.BoxGeometry(108, 1, 108), new THREE.MeshStandardMaterial({ color: 0x86efac, roughness: 0.85 }));
 floor.position.y = -0.5; floor.receiveShadow = true; scene.add(floor);
-scene.add(Object.assign(new THREE.GridHelper(108, 27, 0xffffff, 0x4ade80), { position: new THREE.Vector3(0, 0.02, 0) }));
 
-// 障礙物（側面擋水平移動，頂面可站立）
+const grid = new THREE.GridHelper(108, 27, 0xffffff, 0x4ade80);
+grid.position.y = 0.02;
+scene.add(grid);
+
+// 障礙物：側面擋水平移動，頂面可站立
 const obstacles = [];
 function addObstacle(x, z, w, h, d, color) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.45 }));
@@ -309,14 +307,14 @@ function addTree(x, z) {
 }
 [[-26,-26],[26,-26],[-26,26],[26,26]].forEach(([x,z]) => addTree(x,z));
 
-// 禮物空降護盾圈（30~40秒週期 & 死亡掉落）
+// 禮物空降護盾圈（每 30~40 秒降落 + 死亡掉落）
 const dropZones = [];
 const SHIELD_RADIUS = 5.5;
 function spawnGiftZone(x, z, reason = "空降") {
   const grp = new THREE.Group();
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(SHIELD_RADIUS, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, wireframe: false, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.24, side: THREE.DoubleSide })
   );
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(SHIELD_RADIUS - 0.22, SHIELD_RADIUS + 0.1, 36),
@@ -330,16 +328,14 @@ function spawnGiftZone(x, z, reason = "空降") {
   scene.add(grp);
   const zone = { grp, gift, x, z, progress: 0, claimed: false };
   dropZones.push(zone);
-  showBanner(`🎁 ${reason}禮物護盾圈出現！圈內無限保護，答對 5 題選獎`);
+  showBanner(`🎁 ${reason}禮物護盾圈降落！圈內無限保護，隨機抽 5 題選獎`);
   return zone;
 }
 
 function scheduleNextDrop() {
   const delay = 30000 + Math.random() * 10000; // 30~40 秒
   setTimeout(() => {
-    const x = (Math.random() - 0.5) * 44;
-    const z = (Math.random() - 0.5) * 44;
-    spawnGiftZone(x, z, "定時空降");
+    spawnGiftZone((Math.random() - 0.5) * 44, (Math.random() - 0.5) * 44, "定時空降");
     scheduleNextDrop();
   }, delay);
 }
@@ -359,8 +355,10 @@ muzzleFlash.visible = false; gunGroup.add(muzzleFlash);
 
 function buildGun(type) {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, type === 3 ? 0.85 : (type === 2 ? 0.38 : 0.72)),
-    new THREE.MeshStandardMaterial({ color: type === 3 ? 0xef4444 : (type === 2 ? 0xfacc15 : 0x38bdf8), roughness: 0.35 }));
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.14, type === 3 ? 0.85 : (type === 2 ? 0.38 : 0.72)),
+    new THREE.MeshStandardMaterial({ color: type === 3 ? 0xef4444 : (type === 2 ? 0xfacc15 : 0x38bdf8), roughness: 0.35 })
+  );
   g.add(body);
   muzzleFlash.position.set(0, 0.02, -0.75);
   return g;
@@ -376,7 +374,37 @@ function switchWeapon(w) {
   updateHud();
 }
 
-// 換彈必做題（除非有備用換彈匣）
+// 選項 ID 綁定與洗牌（判分只比對 option.id）
+function normalizeQuestion(item, idx) {
+  const opts = Array.isArray(item?.opts) ? item.opts : ["選項1", "選項2", "選項3", "選項4"];
+  const ansIdx = Number(item?.ans ?? 0);
+  const entries = opts.map((text, i) => ({
+    id: `q${idx}_opt_${i}`,
+    text: String(text)
+  }));
+  const correctId = (entries[ansIdx] || entries[0]).id;
+  // Fisher-Yates 洗牌打亂顯示順序
+  for (let i = entries.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [entries[i], entries[j]] = [entries[j], entries[i]];
+  }
+  return { q: String(item?.q || "題目"), choices: entries, correctId };
+}
+
+function drawRandomQuestion() {
+  if (!qBag.length) {
+    const src = rawQuestions.length ? rawQuestions : [
+      { q: "護盾圈內是否能對外開火？", opts: ["可以", "不行（無限保護）", "只有神槍可以", "看運氣"], ans: 1 },
+      { q: "備用換彈匣的作用是？", opts: ["免做題直接換彈", "加血上限", "穿過護盾", "隱身"], ans: 0 },
+      { q: "禮物空降週期大約是？", opts: ["5 秒", "30～40 秒", "10 分鐘", "不會降落"], ans: 1 }
+    ];
+    qBag = src.map((it, i) => normalizeQuestion(it, i));
+  }
+  const pickIdx = Math.floor(Math.random() * qBag.length);
+  return qBag.splice(pickIdx, 1)[0];
+}
+
+// 換彈必做題（無任何獎勵；有備用換彈匣才免題）
 function requestReload(now = performance.now()) {
   if (now < reloadUntil || mag >= MAG_SIZE[weapon]) return;
   if (spareMags > 0) {
@@ -384,7 +412,7 @@ function requestReload(now = performance.now()) {
     reloadUntil = now + 850;
     reloadTip.textContent = "消耗備用換彈匣中...";
     reloadTip.style.display = "block";
-    showBanner("📦 使用備用換彈匣（免做題）");
+    showBanner("📦 消耗 1 張備用換彈匣（免做題）");
     updateHud();
     return;
   }
@@ -393,33 +421,30 @@ function requestReload(now = performance.now()) {
 
 function openQuiz(type, zone) {
   pendingQuizType = type;
-  openQuiz._zone = zone || null;
+  activeZoneForQuiz = zone || null;
+  const item = drawRandomQuestion();
   qBadge.textContent = type === "reload"
-    ? "換彈必做題（答對僅補彈匣，無任何額外獎勵）"
-    : `禮物護盾圈答題（進度 ${(zone?.progress || 0) + 1}/5，滿 5 題選最終獎勵）`;
-
-  const item = questions.length
-    ? questions[qIdx++ % questions.length]
-    : { q: "安全區內是否可對外開火？", opts: ["可以", "不行（無限保護）", "只有神槍可以", "看運氣"], ans: 1 };
-
+    ? "換彈必做題（僅補彈匣，無任何獎勵）"
+    : `禮物護盾隨機抽題（進度 ${(zone?.progress || 0) + 1}/5，滿 5 題選獎）`;
   qTitle.textContent = item.q;
   qOpts.innerHTML = "";
-  (item.opts || []).forEach((o, i) => {
+  item.choices.forEach(ch => {
     const b = document.createElement("button");
-    b.className = "opt"; b.textContent = o;
+    b.className = "opt";
+    b.textContent = ch.text;
     b.onclick = () => {
       qModal.style.display = "none";
-      const ok = i === +item.ans;
-      if (!ok) return showBanner("❌ 答錯了，再接再厲");
+      const ok = ch.id === item.correctId;
+      if (!ok) return showBanner("❌ 答錯了");
       if (pendingQuizType === "reload") {
         mag = MAG_SIZE[weapon];
-        showBanner("✅ 換彈題答對，彈匣已補滿（無額外獎勵）");
-      } else if (openQuiz._zone) {
-        openQuiz._zone.progress++;
-        if (openQuiz._zone.progress >= 5) {
+        showBanner("✅ 換彈題答對，彈匣已補滿（無獎勵）");
+      } else if (activeZoneForQuiz) {
+        activeZoneForQuiz.progress++;
+        if (activeZoneForQuiz.progress >= 5) {
           rewardModal.style.display = "flex";
         } else {
-          showBanner(`🎁 禮圈答對 ${openQuiz._zone.progress}/5`);
+          showBanner(`🎁 禮圈隨機抽題答對 ${activeZoneForQuiz.progress}/5`);
         }
       }
       updateHud();
@@ -436,7 +461,8 @@ pickAdr.onclick = () => { adrUntil = performance.now() + 30000; showBanner("⚡ 
 
 function closeRewardZone() {
   rewardModal.style.display = "none";
-  if (openQuiz._zone) openQuiz._zone.claimed = true;
+  if (activeZoneForQuiz) activeZoneForQuiz.claimed = true;
+  activeZoneForQuiz = null;
   updateHud();
 }
 
@@ -451,7 +477,6 @@ function getPeer(id) {
   return peers.get(id);
 }
 
-// 護盾圈阻擋射線檢查
 function rayBlockedByShield(origin, dir, dist) {
   for (const dz of dropZones) {
     if (dz.claimed) continue;
@@ -459,9 +484,9 @@ function rayBlockedByShield(origin, dir, dist) {
     const toC = center.clone().sub(origin);
     const proj = THREE.MathUtils.clamp(toC.dot(dir), 0, dist);
     const closest = origin.clone().addScaledVector(dir, proj);
-    const insideOrigin = origin.distanceTo(center) <= SHIELD_RADIUS;
-    const insideEnd = origin.clone().addScaledVector(dir, dist).distanceTo(center) <= SHIELD_RADIUS;
-    if (insideOrigin !== insideEnd && closest.distanceTo(center) <= SHIELD_RADIUS) return true;
+    const inStart = origin.distanceTo(center) <= SHIELD_RADIUS;
+    const inEnd = origin.clone().addScaledVector(dir, dist).distanceTo(center) <= SHIELD_RADIUS;
+    if (inStart !== inEnd && closest.distanceTo(center) <= SHIELD_RADIUS) return true;
   }
   return false;
 }
@@ -478,9 +503,8 @@ function castShotRay() {
 }
 
 function triggerShot(now) {
-  const inShield = Boolean(getActiveDropZoneAt(camera.position.x, camera.position.z));
-  if (inShield) {
-    showBanner("🛡️ 禮物空降護盾內無法對外開火");
+  if (getActiveDropZoneAt(camera.position.x, camera.position.z)) {
+    showBanner("🛡️ 禮物護盾內無法對外開火");
     return;
   }
   if (now < reloadUntil) return;
@@ -507,7 +531,6 @@ function onPlayerDeath() {
   updateHud();
 }
 
-// Shift 滑壘 / 蹲下切換
 function toggleShiftPose(mx, mz, now = performance.now()) {
   if (pose !== "stand") { pose = "stand"; updateHud(); return; }
   if (Math.hypot(mx, mz) > 0.15) {
@@ -541,10 +564,9 @@ document.querySelectorAll(".slot[data-w]").forEach(s => s.onclick = () => switch
 donutSlot.onclick = donutSlot.oncontextmenu = e => { e.preventDefault(); if (donuts > 0 && hp < 100) { donuts--; hp = Math.min(100, hp + 35); updateHud(); } };
 adrSlot.onclick = () => { adrUntil = performance.now() + 30000; updateHud(); };
 reloadBtn.onclick = reloadPad.onclick = () => requestReload();
-testDeathBtn.onclick = onPlayerDeath;
 dropQuizBtn.onclick = () => {
   const z = getActiveDropZoneAt(camera.position.x, camera.position.z);
-  if (!z) return showBanner("請先走進禮物空降護盾圈內再答題");
+  if (!z) return showBanner("請先走進禮物護盾圈內再抽題");
   openQuiz("drop", z);
 };
 
@@ -603,17 +625,29 @@ joinBtn.onclick = async () => {
     const r = await fetch(`http://${ip}:8080/api/join`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, name }) });
     const d = await r.json();
     if (!d.ok) return showErr(d.error || "加入失敗");
-    pid = d.playerId; questions = d.questions || []; nameBox.style.display = "none";
+    pid = d.playerId; rawQuestions = d.questions || []; qBag = []; nameBox.style.display = "none";
     ws = new WebSocket(`ws://${ip}:${d.wsPort || 8081}`);
     ws.onopen = () => ws.send(JSON.stringify({ type: "hello", room, playerId: pid }));
-    ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "peer" && m.player.id !== pid) { const g = getPeer(m.player.id); g.position.set(m.player.x, m.player.y - 1.65, m.player.z); g.rotation.y = m.player.yaw || 0; } };
+    ws.onmessage = ev => {
+      const m = JSON.parse(ev.data);
+      if (m.type === "peer" && m.player.id !== pid) {
+        const g = getPeer(m.player.id);
+        g.position.set(m.player.x, m.player.y - 1.65, m.player.z);
+        g.rotation.y = m.player.yaw || 0;
+      }
+      if (m.type === "shot" && m.from !== pid && !getActiveDropZoneAt(camera.position.x, camera.position.z)) {
+        hp = Math.max(0, hp - (m.dmg || 24));
+        if (hp === 0) onPlayerDeath();
+        updateHud();
+      }
+    };
   } catch (err) { showErr("無法連上教師主機：" + err.message); }
 };
 
 function canMoveHoriz(nx, nz, footY) {
   const rad = 0.42;
   for (const o of obstacles) {
-    if (footY >= o.topY - 0.15) continue; // 頂面可站立，不擋側面
+    if (footY >= o.topY - 0.15) continue;
     if (nx + rad > o.minX && nx - rad < o.maxX && nz + rad > o.minZ && nz - rad < o.maxZ) return false;
   }
   return true;
