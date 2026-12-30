@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>SHOT 戰鬥</title>
+  <style>
+    html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#0d1117; color:#fff; font-family:system-ui,sans-serif; touch-action:none; }
+    #nameBox { position:fixed; inset:0; display:flex; flex-direction:column; gap:10px; justify-content:center; align-items:center; background:rgba(13,17,23,.92); z-index:40; }
+    input, button { padding:11px 14px; border-radius:8px; border:1px solid #30363d; background:#161b22; color:#fff; font-size:15px; }
+    #hud { position:fixed; top:12px; left:12px; background:rgba(0,0,0,.65); padding:8px 12px; border-radius:8px; font-size:13px; z-index:15; pointer-events:none; }
+    #cross { position:fixed; left:50%; top:50%; width:18px; height:18px; margin:-9px 0 0 -9px; border:2px solid #fff; border-radius:50%; z-index:15; pointer-events:none; }
+    #cross.hit { border-color:#22c55e; box-shadow:0 0 10px #22c55e; }
+    #stick { position:fixed; left:24px; bottom:76px; width:120px; height:120px; border-radius:50%; background:rgba(255,255,255,.14); z-index:20; }
+    #knob { position:absolute; left:36px; top:36px; width:48px; height:48px; border-radius:50%; background:rgba(255,255,255,.6); }
+    .btn { position:fixed; border-radius:999px; border:2px solid rgba(255,255,255,.35); color:#fff; font-weight:700; z-index:20; }
+    #fire { right:24px; bottom:84px; width:88px; height:88px; background:rgba(239,68,68,.88); }
+    #auto { right:124px; bottom:92px; width:74px; height:74px; background:rgba(34,197,94,.82); font-size:12px; }
+    #jump { right:28px; bottom:184px; width:60px; height:60px; background:rgba(15,23,42,.8); font-size:12px; }
+    #slide { right:100px; bottom:176px; width:56px; height:56px; background:rgba(15,23,42,.8); font-size:12px; }
+    #quizBtn { right:18px; top:14px; border-radius:8px; padding:8px 12px; background:#1f6feb; font-size:13px; }
+    #bar { position:fixed; left:50%; bottom:12px; transform:translateX(-50%); display:flex; gap:6px; z-index:25; }
+    .slot { background:rgba(15,23,42,.86); border:1px solid #475569; padding:6px 10px; border-radius:8px; font-size:12px; cursor:pointer; }
+    .slot.on { border-color:#38bdf8; }
+    #qModal { position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.8); z-index:50; }
+    #qCard { background:#161b22; padding:18px; border-radius:10px; width:min(90vw,420px); }
+    .opt { display:block; width:100%; margin:6px 0; text-align:left; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <div id="nameBox">
+    <div id="roomLabel"></div>
+    <input id="nameInput" placeholder="輸入你的名字" />
+    <button id="joinBtn" style="background:#238636;font-weight:700;cursor:pointer;">加入戰鬥</button>
+  </div>
+
+  <div id="hud">HP:<span id="hp">100</span> | 彈:<span id="ammo">30</span> | 對:<span id="ok">0</span>/5 | 感應:<span id="trig">關</span></div>
+  <div id="cross"></div>
+  <button id="quizBtn" class="btn">答題</button>
+  <div id="stick"><div id="knob"></div></div>
+  <button id="auto" class="btn">感應開火<br>OFF</button>
+  <button id="fire" class="btn">發射</button>
+  <button id="jump" class="btn">跳躍</button>
+  <button id="slide" class="btn">滑行</button>
+
+  <div id="bar">
+    <div class="slot on" data-w="1">[1]步槍(24)</div>
+    <div class="slot" data-w="2">[2]手槍(32)</div>
+    <div class="slot" id="god" data-w="3">[3]神槍(50)🔒</div>
+    <div class="slot" id="donut">甜甜圈 x1</div>
+    <div class="slot" id="adr">腎上腺素 30s</div>
+  </div>
+
+  <div id="qModal"><div id="qCard"><div id="qTxt"></div><div id="qOpts"></div></div></div>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+const qs = new URLSearchParams(location.search);
+const ip = qs.get("ip") || "";
+const room = qs.get("room") || "";
+roomLabel.textContent = `IP: ${ip || "未填"} ｜ 房號: ${room || "未填"}`;
+
+const DMG = { 1: 24, 2: 32, 3: 50 };
+let ws, pid, questions = [], qIdx = 0, hp = 100, ammo = 30, okCnt = 0, weapon = 1, hasGod = false;
+let donuts = 1, adrUntil = 0, slideUntil = 0, trigOn = false, firing = false, cool = 0, vy = 0, grounded = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1e293b);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 250);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 1.5));
+const floor = new THREE.Mesh(new THREE.BoxGeometry(90, 1, 90), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+floor.position.y = -0.5; scene.add(floor);
+
+const gunMeshes = {
+  1: new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.85), new THREE.MeshStandardMaterial({ color: 0x94a3b8 })),
+  2: new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.42), new THREE.MeshStandardMaterial({ color: 0xfbbf24 })),
+  3: new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.18, 0.78), new THREE.MeshStandardMaterial({ color: 0xef4444 })),
+};
+const rig = new THREE.Group(); rig.position.set(0.35, -0.3, -0.7); camera.add(rig); scene.add(camera);
+const setW = w => { if (w === 3 && !hasGod) return; weapon = w; rig.clear(); rig.add(gunMeshes[w] || gunMeshes[1]); document.querySelectorAll(".slot[data-w]").forEach(s => s.classList.toggle("on", +s.dataset.w === w)); };
+setW(1);
+
+const peers = new Map();
+const peerMesh = id => {
+  if (!peers.has(id)) { const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1.1, 4, 8), new THREE.MeshStandardMaterial({ color: 0x38bdf8 })); scene.add(m); peers.set(id, m); }
+  return peers.get(id);
+};
+
+const ray = new THREE.Raycaster(), center = new THREE.Vector2(0, 0);
+const aimingPeer = () => {
+  if (!peers.size) return false;
+  ray.setFromCamera(center, camera);
+  const h = ray.intersectObjects([...peers.values()], true);
+  return h.length > 0 && h[0].distance <= 120;
+};
+
+const shoot = now => {
+  if (!ws || ws.readyState !== 1 || ammo <= 0) return;
+  const cd = weapon === 3 ? 350 : (weapon === 2 ? 220 : 120);
+  if (now - cool < cd) return;
+  cool = now; ammo--; hud();
+  ws.send(JSON.stringify({ type: "shot", weapon, dmg: DMG[weapon] ?? 24 }));
+};
+
+const hud = () => {
+  hpEl.textContent = hp; ammoEl.textContent = ammo; okEl.textContent = okCnt; trigEl.textContent = trigOn ? "開" : "關";
+  donut.textContent = `甜甜圈 x${donuts}`;
+  const left = Math.max(0, Math.ceil((adrUntil - performance.now()) / 1000));
+  adr.textContent = left ? `腎上腺素 ${left}s` : "腎上腺素 30s";
+  if (okCnt >= 5 && !hasGod) { hasGod = true; god.textContent = "[3]神槍(50)✓"; setW(3); }
+};
+const hpEl = hp, ammoEl = ammo, okEl = ok, trigEl = trig;
+
+document.querySelectorAll(".slot[data-w]").forEach(s => s.onclick = () => setW(+s.dataset.w));
+donut.onclick = donut.oncontextmenu = e => { e.preventDefault(); if (donuts > 0 && hp < 100) { donuts--; hp = Math.min(100, hp + 35); hud(); } };
+adr.onclick = () => { adrUntil = performance.now() + 30000; hud(); };
+auto.onclick = () => { trigOn = !trigOn; auto.innerHTML = trigOn ? "感應開火<br>ON" : "感應開火<br>OFF"; hud(); };
+fire.addEventListener("touchstart", e => { e.preventDefault(); firing = true; }, { passive: false });
+fire.addEventListener("touchend", () => firing = false);
+jump.onclick = () => { if (grounded) { vy = 0.22; grounded = false; } };
+slide.onclick = () => { slideUntil = performance.now() + 650; };
+
+quizBtn.onclick = () => {
+  if (!questions.length) { ammo += 10; return hud(); }
+  const item = questions[qIdx++ % questions.length];
+  qTxt.textContent = item.q; qOpts.innerHTML = "";
+  (item.opts || []).forEach((o, i) => {
+    const b = document.createElement("button"); b.className = "opt"; b.textContent = o;
+    b.onclick = () => { qModal.style.display = "none"; if (i === +item.ans) { okCnt++; ammo += 20; if (okCnt % 3 === 0) donuts++; hud(); } };
+    qOpts.appendChild(b);
+  });
+  qModal.style.display = "flex";
+};
+
+let sid = null, mx = 0, mz = 0, lid = null, lx = 0, ly = 0;
+stick.addEventListener("touchstart", e => sid = e.changedTouches[0].identifier, { passive: true });
+addEventListener("touchstart", e => { for (const t of e.changedTouches) if (t.clientX > innerWidth * .45 && t.target === renderer.domElement && lid === null) { lid = t.identifier; lx = t.clientX; ly = t.clientY; } }, { passive: true });
+addEventListener("touchmove", e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === sid) {
+      const r = stick.getBoundingClientRect();
+      let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
+      const m = 38, l = Math.hypot(dx, dy) || 1; if (l > m) { dx = dx / l * m; dy = dy / l * m; }
+      knob.style.transform = `translate(${dx}px,${dy}px)`; mx = dx / m; mz = dy / m;
+    } else if (t.identifier === lid) {
+      const dx = t.clientX - lx, dy = t.clientY - ly; lx = t.clientX; ly = t.clientY;
+      camera.rotation.order = "YXZ"; camera.rotation.y -= dx * .0055; camera.rotation.x = Math.max(-1.2, Math.min(1.2, camera.rotation.x - dy * .0055));
+    }
+  }
+}, { passive: true });
+addEventListener("touchend", e => { for (const t of e.changedTouches) { if (t.identifier === sid) { sid = null; mx = mz = 0; knob.style.transform = ""; } if (t.identifier === lid) lid = null; } });
+
+const keys = {};
+addEventListener("keydown", e => { keys[e.code] = true; if (e.code === "Digit1") setW(1); if (e.code === "Digit2") setW(2); if (e.code === "Digit3") setW(3); if (e.code === "Space" && grounded) { vy = 0.22; grounded = false; } if (e.code === "ShiftLeft") slideUntil = performance.now() + 650; });
+addEventListener("keyup", e => keys[e.code] = false);
+renderer.domElement.addEventListener("mousedown", e => { if (!e.button) firing = true; });
+addEventListener("mouseup", () => firing = false);
+
+joinBtn.onclick = async () => {
+  const name = nameInput.value.trim() || "玩家";
+  const r = await fetch(`http://${ip}:8080/api/join`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ room, name }) });
+  const d = await r.json();
+  if (!d.ok) return alert(d.error || "加入失敗");
+  pid = d.playerId; questions = d.questions || []; nameBox.style.display = "none";
+  ws = new WebSocket(`ws://${ip}:${d.wsPort || 8081}`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: "hello", room, playerId: pid }));
+  ws.onmessage = ev => { const m = JSON.parse(ev.data); if (m.type === "peer" && m.player.id !== pid) peerMesh(m.player.id).position.set(m.player.x, m.player.y - .6, m.player.z); };
+};
+
+let last = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  const spd = 0.15 * (now < adrUntil ? 1.45 : 1) * (now < slideUntil ? 1.45 : 1);
+  const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
+  const rgt = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), camera.rotation.y);
+  camera.position.addScaledVector(fwd, -(mz + (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0)) * spd);
+  camera.position.addScaledVector(rgt, (mx + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0)) * spd);
+  vy -= 0.012; camera.position.y += vy;
+  const eye = now < slideUntil ? 1.0 : 1.6;
+  if (camera.position.y <= eye) { camera.position.y = eye; vy = 0; grounded = true; }
+  const hit = aimingPeer(); cross.classList.toggle("hit", hit);
+  if (firing || (trigOn && hit)) shoot(now);
+  if (ws && ws.readyState === 1 && now - last > 40) { last = now; ws.send(JSON.stringify({ type: "state", playerId: pid, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.rotation.y, weapon, hp, ammo, correct: okCnt })); }
+  hud(); renderer.render(scene, camera);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
