@@ -5,13 +5,22 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <title>SHOT 3D Holiday Arena</title>
   <style>
-    :root { --panel:rgba(15,23,42,0.76); --line:rgba(255,255,255,0.28); --gold:#facc15; }
+    :root { --panel:rgba(15,23,42,0.78); --line:rgba(255,255,255,0.28); --gold:#facc15; --ice:#38bdf8; }
     html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#7dd3fc; color:#f8fafc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif; touch-action:none; user-select:none; }
     #errBar { position:fixed; left:12px; right:12px; top:58px; z-index:95; display:none; background:rgba(185,28,28,0.95); border:1px solid #fca5a5; padding:10px 14px; border-radius:10px; font-size:13px; white-space:pre-wrap; }
     #banner { position:fixed; left:50%; top:66px; transform:translateX(-50%); z-index:30; background:rgba(15,23,42,0.92); border:2px solid var(--gold); color:#fef08a; padding:7px 18px; border-radius:999px; font-size:13px; font-weight:800; opacity:0; transition:opacity .22s; pointer-events:none; white-space:nowrap; }
     #banner.show { opacity:1; }
     #interactPrompt { position:fixed; left:50%; top:63%; transform:translateX(-50%); z-index:26; display:none; background:rgba(20,83,45,0.94); border:2px solid #86efac; color:#dcfce7; padding:8px 18px; border-radius:12px; font-size:14px; font-weight:800; pointer-events:none; }
     #deadOverlay { position:fixed; inset:0; z-index:85; display:none; flex-direction:column; align-items:center; justify-content:center; background:rgba(127,29,29,0.88); }
+    #pauseOverlay {
+      position:fixed; inset:0; z-index:78; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+      background:rgba(8,47,73,0.72); backdrop-filter:blur(6px);
+    }
+    .pause-card {
+      width:min(90vw,360px); background:rgba(15,23,42,0.92); border:2px solid var(--ice);
+      border-radius:18px; padding:24px; text-align:center; display:flex; flex-direction:column; gap:12px;
+    }
+    .resume-btn { background:linear-gradient(135deg,#0284c7,#16a34a); border:none; color:#fff; font-weight:800; padding:12px 18px; border-radius:12px; font-size:16px; cursor:pointer; }
     #nameBox { position:fixed; inset:0; z-index:70; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg,rgba(22,101,52,0.74),rgba(14,116,144,0.92)); }
     .join-card { width:min(92vw,380px); background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:24px; backdrop-filter:blur(10px); display:flex; flex-direction:column; gap:12px; }
     input,button { border-radius:10px; border:1px solid var(--line); background:rgba(15,23,42,0.9); color:#fff; padding:11px 14px; font-size:15px; }
@@ -58,6 +67,17 @@
   <div id="interactPrompt">按 E 即可作題</div>
   <div id="deadOverlay"><h1 style="font-size:44px;margin:0;">你死了</h1><p style="font-size:16px;">裝備已清空，正在重生...</p></div>
 
+  <div id="pauseOverlay">
+    <div class="pause-card">
+      <h2 style="margin:0;color:#7dd3fc;">💎 暫停遊戲</h2>
+      <div style="font-size:13px;color:#cbd5e1;line-height:1.6;">
+        你目前處於鑽石冰凍狀態：<br>
+        不會受到攻擊，也無法攻擊別人。
+      </div>
+      <button class="resume-btn" id="resumeBtn">回到遊玩（全螢幕）</button>
+    </div>
+  </div>
+
   <div id="nameBox">
     <div class="join-card">
       <h2 style="margin:0;">SHOT Holiday Arena</h2>
@@ -76,10 +96,8 @@
     <div class="hud-row">
       <span>裝置 <b id="devTxt">-</b></span>
       <span>連線 <b id="netTxt">待機</b></span>
-      <span>護盾 <b id="shieldTxt">否</b></span>
+      <span>狀態 <b id="stateTxt">戰鬥</b></span>
       <span>禮圈 <b id="dropOkTxt">0</b>/<b id="dropReqTxt">5</b></span>
-      <span>姿態 <b id="poseTxt">站立</b></span>
-      <span>感應 <b id="trigTxt">關</b></span>
     </div>
   </div>
 
@@ -132,7 +150,7 @@
 const errBar = document.getElementById("errBar");
 const showErr = msg => { errBar.style.display = "block"; errBar.textContent = msg; };
 window.addEventListener("error", e => showErr("執行錯誤：" + (e.message || e.filename)));
-window.addEventListener("unhandledrejection", e => showErr("非同步錯誤：" + (e.reason?.message || e.reason)));
+window.addEventListener("unhandledrejection", e => showErr("非同步錯誤：" + (e.reason?.message || e.reason || "Promise Error")));
 document.getElementById("toggleTouchBtn").onclick = () => document.body.classList.toggle("hide-touch");
 </script>
 
@@ -183,14 +201,62 @@ let dropQuizReq = 5, pendingQuizType = null, quizDropId = null;
 let pose = "stand", slideDirX = 0, slideDirZ = 0, slideEnd = 0;
 let trigOn = false, firing = false, lastShot = 0, recoil = 0, flashTimer = 0;
 let vy = 0, grounded = true, yaw = 0, pitch = 0;
+let inGame = false, isPaused = false, isDead = false;
+
+function sendWs(obj) {
+  if (!ws || ws.readyState !== 1) return;
+  try { ws.send(JSON.stringify(obj)); } catch {}
+}
+
+function setPaused(paused, exitFs = false) {
+  if (!inGame || isDead) return;
+  if (qModal.style.display === "flex" || rewardModal.style.display === "flex") return;
+  isPaused = paused;
+  firing = false;
+  if (paused) {
+    pauseOverlay.style.display = "flex";
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock?.(); } catch {}
+    }
+    if (exitFs && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+    sendWs({ type: "pause_state", playerId: pid, paused: true });
+    showBanner("💎 已暫停（鑽石冰凍，無敵且無法開火）");
+  } else {
+    pauseOverlay.style.display = "none";
+    sendWs({ type: "pause_state", playerId: pid, paused: false });
+    if (document.fullscreenElement !== document.documentElement) {
+      document.documentElement.requestFullscreen?.().then(() => {
+        try { renderer.domElement.requestPointerLock?.(); } catch {}
+      }).catch(() => {
+        try { renderer.domElement.requestPointerLock?.(); } catch {}
+      });
+    } else {
+      try { renderer.domElement.requestPointerLock?.(); } catch {}
+    }
+  }
+  updateHud();
+}
+
+resumeBtn.onclick = () => setPaused(false, false);
+
+document.addEventListener("fullscreenchange", () => {
+  if (!inGame || isDead) return;
+  if (!document.fullscreenElement && !isPaused && qModal.style.display !== "flex" && rewardModal.style.display !== "flex") {
+    setPaused(true, false);
+  }
+});
+document.addEventListener("pointerlockchange", () => {
+  if (!document.pointerLockElement) firing = false;
+});
 
 function unlockAll() {
   firing = false;
-  if (document.pointerLockElement) document.exitPointerLock?.();
+  if (document.pointerLockElement) { try { document.exitPointerLock?.(); } catch {} }
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
 }
-document.addEventListener("pointerlockchange", () => { if (!document.pointerLockElement) firing = false; });
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.pointerLockElement) document.exitPointerLock?.(); });
+
 function showBanner(t, ms = 2400) {
   banner.textContent = t; banner.classList.add("show");
   clearTimeout(showBanner._t); showBanner._t = setTimeout(() => banner.classList.remove("show"), ms);
@@ -222,7 +288,7 @@ floor.position.y = -0.5; floor.receiveShadow = true; scene.add(floor);
 const grid = new THREE.GridHelper(108, 27, 0xffffff, 0x4ade80);
 grid.position.y = 0.02; scene.add(grid);
 
-// 障礙物：側面擋移動，頂面可站
+// 障礙物與聖誕樹碰撞箱
 const obstacles = [];
 function addObstacle(x, z, w, h, d, color) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color, roughness: 0.45 }));
@@ -239,7 +305,6 @@ addObstacle(0, 54, 108, 8, 1.5, 0xffffff);
 addObstacle(-54, 0, 1.5, 8, 108, 0xffffff);
 addObstacle(54, 0, 1.5, 8, 108, 0xffffff);
 
-// 聖誕樹 + 碰撞箱 + 晃動吊飾
 const ornaments = [];
 function addTree(x, z) {
   const t = new THREE.Group();
@@ -261,14 +326,7 @@ function addTree(x, z) {
 }
 [[-26,-26],[26,-26],[-26,26],[26,26]].forEach(([x,z]) => addTree(x,z));
 
-// 雪花
-const snowCount = 380, snowPos = new Float32Array(snowCount * 3);
-for (let i = 0; i < snowCount; i++) { snowPos[i*3]=(Math.random()-.5)*100; snowPos[i*3+1]=Math.random()*36; snowPos[i*3+2]=(Math.random()-.5)*100; }
-const snowGeo = new THREE.BufferGeometry(); snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
-const snowPoints = new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.55, transparent: true, opacity: 0.85 }));
-scene.add(snowPoints);
-
-// 多顆禮物護盾圈（由教師端/同步控制，搶走即移除）
+// 多顆禮物護盾圈
 const drops = new Map();
 function addDropZone(d) {
   if (!d || drops.has(d.id)) return;
@@ -288,7 +346,7 @@ function removeDropZone(id) { const z = drops.get(id); if (!z) return; scene.rem
 function clearAllDrops() { for (const id of [...drops.keys()]) removeDropZone(id); }
 function getActiveDropAt(x, z) { for (const zObj of drops.values()) if (Math.hypot(x - zObj.x, z - zObj.z) <= SHIELD_RADIUS) return zObj; return null; }
 
-// 低 RAM 精緻人偶（MC 兩格高比例 ~1.95m）
+// 低 RAM 精緻人偶 + 共用鑽石冰塊外殼（暫停凍結用）
 const SHARED_GEO = {
   head: new THREE.SphereGeometry(0.32, 12, 10),
   visor: new THREE.BoxGeometry(0.42, 0.14, 0.18),
@@ -296,12 +354,17 @@ const SHARED_GEO = {
   shoulder: new THREE.SphereGeometry(0.16, 8, 8),
   arm: new THREE.CapsuleGeometry(0.095, 0.52, 4, 6),
   leg: new THREE.CapsuleGeometry(0.12, 0.66, 4, 6),
-  gun: new THREE.BoxGeometry(0.1, 0.13, 0.66)
+  gun: new THREE.BoxGeometry(0.1, 0.13, 0.66),
+  diamondShell: new THREE.OctahedronGeometry(1.25, 0)
 };
 const MAT_RED = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.25 });
 const MAT_DARK = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
 const MAT_VISOR = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.5, roughness: 0.2 });
 const MAT_SKIN = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.6 });
+const MAT_DIAMOND = new THREE.MeshPhysicalMaterial({
+  color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.35,
+  transparent: true, opacity: 0.62, roughness: 0.08, metalness: 0.15
+});
 
 function createRig(name) {
   const root = new THREE.Group(), pelvis = new THREE.Group(); pelvis.position.y = 1.02; root.add(pelvis);
@@ -324,12 +387,21 @@ function createRig(name) {
   const legR = new THREE.Group(); legR.position.set(0.2, 0, 0);
   const legRMesh = new THREE.Mesh(SHARED_GEO.leg, MAT_DARK); legRMesh.position.y = -0.5; legR.add(legRMesh);
   pelvis.add(legL, legR);
+
+  // 鑽石冰凍外殼（預設隱藏）
+  const diamondMesh = new THREE.Mesh(SHARED_GEO.diamondShell, MAT_DIAMOND);
+  diamondMesh.position.y = 1.15;
+  diamondMesh.scale.set(0.95, 1.35, 0.95);
+  diamondMesh.visible = false;
+  root.add(diamondMesh);
+
   const c = document.createElement("canvas"); c.width = 256; c.height = 64; const ctx = c.getContext("2d");
   ctx.fillStyle = "rgba(15,23,42,.75)"; ctx.fillRect(16, 10, 224, 42);
   ctx.fillStyle = "#fff"; ctx.font = "bold 26px sans-serif"; ctx.textAlign = "center"; ctx.fillText(name.slice(0, 12), 128, 40);
   const tex = new THREE.CanvasTexture(c); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-  sp.position.y = 2.45; sp.scale.set(2.3, 0.58, 1); root.add(sp);
-  root.userData = { armL, armR, legL, legR, tex, targetPos: new THREE.Vector3(), targetYaw: 0, lastSeen: performance.now(), walk: 0 };
+  sp.position.y = 2.55; sp.scale.set(2.3, 0.58, 1); root.add(sp);
+
+  root.userData = { armL, armR, legL, legR, diamondMesh, tex, targetPos: new THREE.Vector3(), targetYaw: 0, lastSeen: performance.now(), walk: 0, paused: false };
   return root;
 }
 
@@ -357,7 +429,6 @@ function switchWeapon(w) {
   updateHud();
 }
 
-// 選項 ID 洗牌
 function normalizeQ(item, idx) {
   const opts = Array.isArray(item?.opts) ? item.opts : ["A", "B", "C", "D"];
   const entries = opts.map((t, i) => ({ id: `q${idx}_${i}`, text: String(t) }));
@@ -377,7 +448,7 @@ function drawQ() {
 }
 
 function requestReload(now = performance.now()) {
-  if (now < reloadUntil || mag >= MAG_SIZE[weapon]) return;
+  if (isPaused || isDead || now < reloadUntil || mag >= MAG_SIZE[weapon]) return;
   if (spareMags > 0) {
     spareMags--; reloadUntil = now + 850; reloadTip.style.display = "block";
     showBanner("📦 消耗備用換彈匣（免做題）"); updateHud(); return;
@@ -386,7 +457,8 @@ function requestReload(now = performance.now()) {
 }
 function openQuiz(type, dropObj) {
   if (type === "drop" && (!dropObj || !drops.has(dropObj.id))) return showBanner("禮物已被搶走或已消失！");
-  unlockAll(); pendingQuizType = type; quizDropId = dropObj ? dropObj.id : null;
+  setPaused(true, false);
+  pendingQuizType = type; quizDropId = dropObj ? dropObj.id : null;
   const item = drawQ();
   qBadge.textContent = type === "reload" ? "換彈必做題（僅補彈匣，無獎勵）" : `禮圈抽題（${(dropObj?.progress || 0) + 1}/${dropQuizReq}）`;
   qTitle.textContent = item.q; qOpts.innerHTML = "";
@@ -394,13 +466,13 @@ function openQuiz(type, dropObj) {
     const b = document.createElement("button"); b.className = "opt"; b.textContent = ch.text;
     b.onclick = () => {
       qModal.style.display = "none";
-      if (ch.id !== item.correctId) return showBanner("❌ 答錯了");
-      if (pendingQuizType === "reload") { mag = MAG_SIZE[weapon]; showBanner("✅ 彈匣已補滿"); }
+      if (ch.id !== item.correctId) { showBanner("❌ 答錯了"); setPaused(false, false); return; }
+      if (pendingQuizType === "reload") { mag = MAG_SIZE[weapon]; showBanner("✅ 彈匣已補滿"); setPaused(false, false); }
       else {
-        const z = drops.get(quizDropId); if (!z) return showBanner("⚡ 晚了一步，禮物已被搶走");
+        const z = drops.get(quizDropId); if (!z) { showBanner("⚡ 晚了一步，禮物已被搶走"); setPaused(false, false); return; }
         z.progress++;
-        if (z.progress >= dropQuizReq) { unlockAll(); rewardModal.style.display = "flex"; }
-        else showBanner(`🎁 禮圈答對 ${z.progress}/${dropQuizReq}`);
+        if (z.progress >= dropQuizReq) { rewardModal.style.display = "flex"; }
+        else { showBanner(`🎁 禮圈答對 ${z.progress}/${dropQuizReq}`); setPaused(false, false); }
       }
       updateHud();
     };
@@ -410,9 +482,10 @@ function openQuiz(type, dropObj) {
 }
 function claimReward(fn) {
   const z = drops.get(quizDropId); rewardModal.style.display = "none";
-  if (!z) return showBanner("禮物已被搶走！");
+  if (!z) { showBanner("禮物已被搶走！"); setPaused(false, false); return; }
   removeDropZone(z.id); fn();
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "drop_claimed", dropId: z.id, by: playerName }));
+  sendWs({ type: "drop_claimed", dropId: z.id, by: playerName });
+  setPaused(false, false);
   updateHud();
 }
 pickGod.onclick = () => claimReward(() => { hasGod = true; godSlot.textContent = "[3] 神槍 · 50 ✓"; godSlot.classList.add("ready"); switchWeapon(3); });
@@ -420,26 +493,58 @@ pickSpareMag.onclick = () => claimReward(() => { spareMags += 2; showBanner("�
 pickDonut.onclick = () => claimReward(() => { donuts += 2; showBanner("🍩 甜甜圈 +2"); });
 pickAdr.onclick = () => claimReward(() => { adrUntil = performance.now() + 30000; showBanner("⚡ 腎上腺素 30s"); });
 
-// 連線同步 + 自動重連
 const peers = new Map();
-function getPeer(id, name) { if (!peers.has(id)) { const r = createRig(name || id); scene.add(r); peers.set(id, r); } const r = peers.get(id); r.userData.lastSeen = performance.now(); return r; }
-function removePeer(id) { const r = peers.get(id); if (!r) return; r.userData.tex?.dispose?.(); scene.remove(r); peers.delete(id); }
+function getPeer(id, name) {
+  if (!peers.has(id)) { const r = createRig(name || id); scene.add(r); peers.set(id, r); }
+  const r = peers.get(id); r.userData.lastSeen = performance.now(); return r;
+}
+function removePeer(id) {
+  const r = peers.get(id); if (!r) return;
+  r.userData.tex?.dispose?.(); scene.remove(r); peers.delete(id);
+}
 
 function connectWs(wsPort) {
-  if (manualClose) return; netTxt.textContent = "連線中";
+  if (manualClose) return;
+  clearTimeout(reconnectTimer);
+  netTxt.textContent = "連線中";
   const s = new WebSocket(`ws://${ip}:${wsPort}`); ws = s;
-  s.onopen = () => { reconnectDelay = 500; netTxt.textContent = "已同步"; s.send(JSON.stringify({ type: "hello", room, playerId: pid, name: playerName, deviceId })); };
+  s.onopen = () => {
+    reconnectDelay = 500; netTxt.textContent = "已同步";
+    sendWs({ type: "hello", room, playerId: pid, name: playerName, deviceId });
+    sendWs({ type: "pause_state", playerId: pid, paused: isPaused });
+  };
   s.onmessage = ev => {
-    const m = JSON.parse(ev.data);
-    if (m.type === "peer" && m.player.id !== pid) { const r = getPeer(m.player.id, m.player.name); r.userData.targetPos.set(m.player.x, Math.max(0, m.player.y - EYE_STAND), m.player.z); r.userData.targetYaw = m.player.yaw || 0; }
+    let m;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    if (!m || typeof m !== "object") return;
+    if (m.type === "peer" && m.player && m.player.id !== pid) {
+      const r = getPeer(m.player.id, m.player.name);
+      r.userData.targetPos.set(Number(m.player.x) || 0, Math.max(0, (Number(m.player.y) || EYE_STAND) - EYE_STAND), Number(m.player.z) || 0);
+      r.userData.targetYaw = Number(m.player.yaw) || 0;
+    }
+    if (m.type === "pause_state" && m.playerId && m.playerId !== pid) {
+      const r = peers.get(m.playerId);
+      if (r) {
+        r.userData.paused = Boolean(m.paused);
+        r.userData.diamondMesh.visible = Boolean(m.paused);
+      }
+    }
     if (m.type === "leave") removePeer(m.playerId);
     if (m.type === "questions_sync") { rawQuestions = m.questions || []; qBag = []; showBanner("老師已更新題庫"); }
     if (m.type === "drop_config") { dropQuizReq = m.quizReq || 5; showBanner(`禮物規則更新：需答對 ${dropQuizReq} 題`); updateHud(); }
     if (m.type === "drop_add") { if (m.quizReq) dropQuizReq = m.quizReq; addDropZone(m.drop); showBanner("🎁 禮物已降落！"); }
     if (m.type === "drops_clear") { clearAllDrops(); showBanner("老師已清空所有禮物"); }
     if (m.type === "drops_sync_all") { clearAllDrops(); if (m.quizReq) dropQuizReq = m.quizReq; (m.drops || []).forEach(addDropZone); }
-    if (m.type === "drop_claimed") { removeDropZone(m.dropId); if (qModal.style.display === "flex" && quizDropId === m.dropId) qModal.style.display = "none"; if (rewardModal.style.display === "flex" && quizDropId === m.dropId) rewardModal.style.display = "none"; showBanner(`⚡ 禮物被 ${m.by || "玩家"} 搶走了`); updateHud(); }
-    if (m.type === "reset_state" && m.target === "players") { maxHp = 100; hp = 100; mag = 30; spareMags = 0; donuts = 1; adrUntil = 0; hasGod = false; godSlot.textContent = "[3] 神槍 · 50 🔒"; godSlot.classList.remove("ready"); switchWeapon(1); showBanner("老師已重置玩家狀態"); updateHud(); }
+    if (m.type === "drop_claimed") {
+      removeDropZone(m.dropId);
+      if (qModal.style.display === "flex" && quizDropId === m.dropId) { qModal.style.display = "none"; setPaused(false, false); }
+      if (rewardModal.style.display === "flex" && quizDropId === m.dropId) { rewardModal.style.display = "none"; setPaused(false, false); }
+      showBanner(`⚡ 禮物被 ${m.by || "玩家"} 搶走了`); updateHud();
+    }
+    if (m.type === "reset_state" && m.target === "players") {
+      maxHp = 100; hp = 100; mag = 30; spareMags = 0; donuts = 1; adrUntil = 0; hasGod = false;
+      godSlot.textContent = "[3] 神槍 · 50 🔒"; godSlot.classList.remove("ready"); switchWeapon(1); showBanner("老師已重置玩家狀態"); updateHud();
+    }
     if (m.type === "kicked" && m.playerId === pid) { manualClose = true; unlockAll(); clearDeviceCookie(); alert(m.banned ? "此裝置已被封禁" : "你已被踢出本房間"); location.reload(); }
     if (m.type === "admin_cheat" && (!m.playerId || m.playerId === pid)) {
       if (m.action === "heal_full") hp = maxHp;
@@ -450,18 +555,29 @@ function connectWs(wsPort) {
       if (m.action === "give_adr") adrUntil = performance.now() + (m.seconds || 30) * 1000;
       showBanner("✨ 老師套用了作弊指令"); updateHud();
     }
-    if (m.type === "shot" && m.from !== pid && !getActiveDropAt(camera.position.x, camera.position.z)) {
+    if (m.type === "shot" && m.from !== pid && !isPaused && !isDead && !getActiveDropAt(camera.position.x, camera.position.z)) {
       hp = Math.max(0, hp - (m.dmg || 24)); if (hp === 0) onDeath(); updateHud();
     }
   };
-  s.onclose = () => { if (manualClose) return; netTxt.textContent = "重連中"; clearTimeout(reconnectTimer); reconnectTimer = setTimeout(() => connectWs(wsPort), reconnectDelay); reconnectDelay = Math.min(3000, reconnectDelay * 1.5); };
+  s.onclose = () => {
+    if (manualClose) return;
+    netTxt.textContent = "重連中";
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => connectWs(wsPort), reconnectDelay);
+    reconnectDelay = Math.min(3000, reconnectDelay * 1.5);
+  };
+  s.onerror = () => { /* 由 onclose 統一重連，避免未捕捉例外 */ };
 }
 
 function onDeath() {
+  isDead = true; isPaused = false; pauseOverlay.style.display = "none";
   unlockAll(); hasGod = false; spareMags = 0; donuts = 0; adrUntil = 0; weapon = 1; switchWeapon(1);
   godSlot.textContent = "[3] 神槍 · 50 🔒"; godSlot.classList.remove("ready");
   deadOverlay.style.display = "flex";
-  setTimeout(() => { deadOverlay.style.display = "none"; hp = maxHp; mag = MAG_SIZE[1]; camera.position.set(0, EYE_STAND, 24); updateHud(); }, 2200);
+  setTimeout(() => {
+    deadOverlay.style.display = "none"; isDead = false; hp = maxHp; mag = MAG_SIZE[1];
+    camera.position.set(0, EYE_STAND, 24); updateHud();
+  }, 2200);
 }
 
 const ray = new THREE.Raycaster();
@@ -474,11 +590,16 @@ function rayBlocked(o, d, dist) {
 }
 function castRay() {
   const d = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize(); ray.set(camera.position, d);
-  const ms = [...peers.values()].flatMap(g => { const out = []; g.traverse(o => { if (o.isMesh) out.push(o); }); return out; });
+  const ms = [];
+  for (const rig of peers.values()) {
+    if (rig.userData?.paused) continue; // 鑽石冰凍中的玩家不可被瞄準/擊中
+    rig.traverse(o => { if (o.isMesh && o !== rig.userData.diamondMesh) ms.push(o); });
+  }
   const hit = ms.length ? ray.intersectObjects(ms, false).find(h => h.distance <= 120 && !rayBlocked(camera.position, d, h.distance)) || null : null;
   return { hit, end: hit ? hit.point.clone() : camera.position.clone().addScaledVector(d, 55) };
 }
 function shoot(now) {
+  if (isPaused || isDead) return;
   if (getActiveDropAt(camera.position.x, camera.position.z)) return showBanner("🛡️ 護盾內無法對外開火");
   if (now < reloadUntil) return;
   if (mag <= 0) { firing = false; requestReload(now); return; }
@@ -489,36 +610,37 @@ function shoot(now) {
   const geo = new THREE.BufferGeometry().setFromPoints([s, end]); const ln = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: weapon === 3 ? 0xf97316 : 0xfef08a }));
   scene.add(ln); setTimeout(() => { scene.remove(ln); geo.dispose(); }, 75);
   if (hit) { hitMarker.classList.add("show"); setTimeout(() => hitMarker.classList.remove("show"), 110); }
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "shot", weapon, dmg: DMG[weapon] || 24 }));
+  sendWs({ type: "shot", weapon, dmg: DMG[weapon] || 24 });
   if (mag === 0) { firing = false; requestReload(now); }
   updateHud();
 }
 
 function updateHud() {
   const z = getActiveDropAt(camera.position.x, camera.position.z);
-  interactPrompt.style.display = (z && qModal.style.display !== "flex" && rewardModal.style.display !== "flex") ? "block" : "none";
+  interactPrompt.style.display = (!isPaused && !isDead && z && qModal.style.display !== "flex" && rewardModal.style.display !== "flex") ? "block" : "none";
   hpTxt.textContent = hp; maxHpTxt.textContent = maxHp; magTxt.textContent = mag; spareMagTxt.textContent = spareMags;
-  shieldTxt.textContent = z ? "無限" : "否"; dropOkTxt.textContent = z ? z.progress : 0; dropReqTxt.textContent = dropQuizReq;
-  poseTxt.textContent = pose === "slide" ? "滑壘" : (pose === "crouch" ? "蹲下" : "站立"); trigTxt.textContent = trigOn ? "開" : "關";
+  stateTxt.textContent = isPaused ? "💎冰凍" : (z ? "🛡️護盾" : "戰鬥");
+  dropOkTxt.textContent = z ? z.progress : 0; dropReqTxt.textContent = dropQuizReq;
   hpBar.style.width = `${Math.max(0, Math.min(100, hp / maxHp * 100))}%`;
   donutSlot.textContent = `甜甜圈 x${donuts} (+35)`;
   const left = Math.max(0, Math.ceil((adrUntil - performance.now()) / 1000)); adrSlot.textContent = left ? `腎上腺素 ${left}s` : "腎上腺素 30s";
 }
 
 document.querySelectorAll(".slot[data-w]").forEach(s => s.onclick = () => switchWeapon(+s.dataset.w));
-donutSlot.onclick = donutSlot.oncontextmenu = e => { e.preventDefault(); if (donuts > 0 && hp < maxHp) { donuts--; hp = Math.min(maxHp, hp + 35); updateHud(); } };
-adrSlot.onclick = () => { adrUntil = performance.now() + 30000; updateHud(); };
+donutSlot.onclick = donutSlot.oncontextmenu = e => { e.preventDefault(); if (!isPaused && donuts > 0 && hp < maxHp) { donuts--; hp = Math.min(maxHp, hp + 35); updateHud(); } };
+adrSlot.onclick = () => { if (!isPaused) { adrUntil = performance.now() + 30000; updateHud(); } };
 reloadBtn.onclick = reloadPad.onclick = () => requestReload();
 dropQuizBtn.onclick = () => { const z = getActiveDropAt(camera.position.x, camera.position.z); if (!z) return showBanner("請先碰到禮物護盾圈"); openQuiz("drop", z); };
 autoPad.onclick = () => { trigOn = !trigOn; autoPad.classList.toggle("on", trigOn); autoPad.innerHTML = trigOn ? "感應開火<br>ON" : "感應開火<br>OFF"; updateHud(); };
-firePad.addEventListener("pointerdown", () => firing = true); addEventListener("pointerup", () => firing = false);
-jumpPad.onclick = () => { if (grounded) { vy = 0.23; grounded = false; } };
-slidePad.onclick = () => toggleShift(mx, mz);
+firePad.addEventListener("pointerdown", () => { if (!isPaused) firing = true; }); addEventListener("pointerup", () => firing = false);
+jumpPad.onclick = () => { if (!isPaused && grounded) { vy = 0.23; grounded = false; } };
+slidePad.onclick = () => { if (!isPaused) toggleShift(mx, mz); };
 
 let sid = null, mx = 0, mz = 0, lid = null, lx = 0, ly = 0;
 stick.addEventListener("touchstart", e => { sid = e.changedTouches[0].identifier; }, { passive: true });
 addEventListener("touchstart", e => { for (const t of e.changedTouches) if (t.clientX > innerWidth * .45 && t.target === renderer.domElement && lid === null) { lid = t.identifier; lx = t.clientX; ly = t.clientY; } }, { passive: true });
 addEventListener("touchmove", e => {
+  if (isPaused) return;
   for (const t of e.changedTouches) {
     if (t.identifier === sid) {
       const r = stick.getBoundingClientRect(); let dx = t.clientX - (r.left + r.width / 2), dy = t.clientY - (r.top + r.height / 2);
@@ -541,18 +663,27 @@ function toggleShift(x, z, now = performance.now()) {
 
 const keys = {};
 addEventListener("keydown", e => {
-  if (!keys[e.code] && (e.code === "ShiftLeft" || e.code === "ShiftRight")) toggleShift(mx + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), mz + (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0));
+  if (!inGame || isDead) return;
+  if (!keys[e.code] && (e.code === "ShiftLeft" || e.code === "ShiftRight") && !isPaused) toggleShift(mx + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), mz + (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0));
   keys[e.code] = true;
-  if (e.code === "KeyE" && nameBox.style.display === "none" && qModal.style.display !== "flex" && rewardModal.style.display !== "flex") { const z = getActiveDropAt(camera.position.x, camera.position.z); if (z) openQuiz("drop", z); }
+  if (isPaused) return;
+  if (e.code === "KeyE" && qModal.style.display !== "flex" && rewardModal.style.display !== "flex") { const z = getActiveDropAt(camera.position.x, camera.position.z); if (z) openQuiz("drop", z); }
   if (e.code === "KeyR") requestReload();
   if (e.code === "Digit1") switchWeapon(1); if (e.code === "Digit2") switchWeapon(2); if (e.code === "Digit3") switchWeapon(3);
   if (e.code === "Space" && grounded) { vy = 0.23; grounded = false; }
 });
 addEventListener("keyup", e => keys[e.code] = false);
-renderer.domElement.addEventListener("mousedown", e => { if (nameBox.style.display === "none" && qModal.style.display !== "flex" && rewardModal.style.display !== "flex" && document.pointerLockElement !== renderer.domElement) renderer.domElement.requestPointerLock?.(); if (!e.button) firing = true; if (e.button === 2 && donuts > 0 && hp < maxHp) { donuts--; hp = Math.min(maxHp, hp + 35); updateHud(); } });
+renderer.domElement.addEventListener("mousedown", e => {
+  if (!inGame || isPaused || isDead) return;
+  if (qModal.style.display !== "flex" && rewardModal.style.display !== "flex" && document.pointerLockElement !== renderer.domElement) {
+    try { renderer.domElement.requestPointerLock?.(); } catch {}
+  }
+  if (!e.button) firing = true;
+  if (e.button === 2 && donuts > 0 && hp < maxHp) { donuts--; hp = Math.min(maxHp, hp + 35); updateHud(); }
+});
 addEventListener("mouseup", e => { if (!e.button) firing = false; });
 addEventListener("contextmenu", e => e.preventDefault());
-addEventListener("mousemove", e => { if (document.pointerLockElement === renderer.domElement) { yaw -= e.movementX * .0022; pitch = Math.max(-1.25, Math.min(1.25, pitch - e.movementY * .0022)); } });
+addEventListener("mousemove", e => { if (!isPaused && document.pointerLockElement === renderer.domElement) { yaw -= e.movementX * .0022; pitch = Math.max(-1.25, Math.min(1.25, pitch - e.movementY * .0022)); } });
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 async function joinWithUniqueId(name) {
@@ -584,7 +715,9 @@ joinBtn.onclick = async () => {
     if (!d.ok) return showErr(d.error || "加入失敗");
     pid = d.playerId; rawQuestions = d.questions || []; qBag = []; dropQuizReq = d.dropQuizReq || 5;
     clearAllDrops(); (d.drops || []).forEach(addDropZone);
-    nameBox.style.display = "none"; manualClose = false; connectWs(d.wsPort || 8081); renderer.domElement.requestPointerLock?.();
+    nameBox.style.display = "none"; inGame = true; isPaused = false; manualClose = false;
+    connectWs(d.wsPort || 8081);
+    try { renderer.domElement.requestPointerLock?.(); } catch {}
   } catch (err) { showErr("無法連上教師主機：" + err.message); }
 };
 
@@ -599,36 +732,52 @@ function loop(now) {
   ornaments.forEach(o => { o.piv.rotation.z = Math.sin(now * 0.003 + o.phase) * 0.18; });
   for (const z of drops.values()) z.gift.rotation.y += 0.025;
 
+  const posArr = snowGeo.attributes.position.array;
+  for (let i = 1; i < posArr.length; i += 3) { posArr[i] -= 0.08; if (posArr[i] < 0) posArr[i] = 36; }
+  snowGeo.attributes.position.needsUpdate = true;
+
   for (const [id, rig] of peers.entries()) {
     if (now - rig.userData.lastSeen > 12000) { removePeer(id); continue; }
+    if (rig.userData.paused) {
+      rig.userData.diamondMesh.visible = true;
+      rig.userData.diamondMesh.rotation.y += 0.015;
+      continue;
+    }
+    rig.userData.diamondMesh.visible = false;
     const px = rig.position.x, pz = rig.position.z; rig.position.lerp(rig.userData.targetPos, 0.22); rig.rotation.y = rig.userData.targetYaw;
     const mv = Math.hypot(rig.position.x - px, rig.position.z - pz); if (mv > 0.004) rig.userData.walk += mv * 6;
     const sw = Math.sin(rig.userData.walk) * 0.65; rig.userData.legL.rotation.x = sw; rig.userData.legR.rotation.x = -sw;
   }
 
-  camera.rotation.y = yaw; camera.rotation.x = pitch;
-  const spd = 0.16 * (now < adrUntil ? 1.45 : 1) * (pose === "crouch" ? 0.65 : 1);
-  const inZ = mz + (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0), inX = mx + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-  let dx = 0, dz = 0;
-  if (pose === "slide") { dx = slideDirX * spd * 1.85; dz = slideDirZ * spd * 1.85; }
-  else { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), r = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); dx = (-inZ * f.x + inX * r.x) * spd; dz = (-inZ * f.z + inX * r.z) * spd; }
-  const eye = pose === "stand" ? EYE_STAND : (pose === "crouch" ? EYE_CROUCH : EYE_SLIDE), footY = camera.position.y - eye;
-  if (canMove(camera.position.x + dx, camera.position.z, footY)) camera.position.x += dx;
-  if (canMove(camera.position.x, camera.position.z + dz, footY)) camera.position.z += dz;
-  vy -= 0.013; camera.position.y += vy; const gY = supY(camera.position.x, camera.position.z, camera.position.y - eye);
-  if (camera.position.y <= gY + eye) { camera.position.y = gY + eye; vy = 0; grounded = true; }
+  if (inGame && !isPaused && !isDead) {
+    camera.rotation.y = yaw; camera.rotation.x = pitch;
+    const spd = 0.16 * (now < adrUntil ? 1.45 : 1) * (pose === "crouch" ? 0.65 : 1);
+    const inZ = mz + (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0), inX = mx + (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    let dx = 0, dz = 0;
+    if (pose === "slide") { dx = slideDirX * spd * 1.85; dz = slideDirZ * spd * 1.85; }
+    else { const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), r = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)); dx = (-inZ * f.x + inX * r.x) * spd; dz = (-inZ * f.z + inX * r.z) * spd; }
+    const eye = pose === "stand" ? EYE_STAND : (pose === "crouch" ? EYE_CROUCH : EYE_SLIDE), footY = camera.position.y - eye;
+    if (canMove(camera.position.x + dx, camera.position.z, footY)) camera.position.x += dx;
+    if (canMove(camera.position.x, camera.position.z + dz, footY)) camera.position.z += dz;
+    vy -= 0.013; camera.position.y += vy; const gY = supY(camera.position.x, camera.position.z, camera.position.y - eye);
+    if (camera.position.y <= gY + eye) { camera.position.y = gY + eye; vy = 0; grounded = true; }
 
-  bob += Math.hypot(dx, dz) > 0.02 ? 0.16 : 0.04; recoil *= 0.82;
-  gunGroup.position.set(0.32 + Math.cos(bob * 0.5) * 0.015, -0.28 + Math.sin(bob) * 0.015, -0.62 + recoil);
-  if (flashTimer > 0) flashTimer -= 16; else muzzleFlash.visible = false;
+    bob += Math.hypot(dx, dz) > 0.02 ? 0.16 : 0.04; recoil *= 0.82;
+    gunGroup.position.set(0.32 + Math.cos(bob * 0.5) * 0.015, -0.28 + Math.sin(bob) * 0.015, -0.62 + recoil);
+    if (flashTimer > 0) flashTimer -= 16; else muzzleFlash.visible = false;
 
-  const { hit } = castRay(), inShield = Boolean(getActiveDropAt(camera.position.x, camera.position.z));
-  cross.classList.toggle("hit", Boolean(hit) && !inShield);
-  if (firing || (trigOn && hit && !inShield)) shoot(now);
+    const { hit } = castRay(), inShield = Boolean(getActiveDropAt(camera.position.x, camera.position.z));
+    cross.classList.toggle("hit", Boolean(hit) && !inShield);
+    if (firing || (trigOn && hit && !inShield)) shoot(now);
+  } else {
+    firing = false;
+    muzzleFlash.visible = false;
+    cross.classList.remove("hit");
+  }
 
-  if (ws && ws.readyState === 1 && now - lastSend > 35) {
+  if (inGame && ws && ws.readyState === 1 && now - lastSend > 35) {
     lastSend = now;
-    ws.send(JSON.stringify({ type: "state", playerId: pid, name: playerName, deviceId, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw, weapon, hp, ammo: mag }));
+    sendWs({ type: "state", playerId: pid, name: playerName, deviceId, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw, weapon, hp, ammo: mag, paused: isPaused });
   }
   updateHud(); renderer.render(scene, camera);
 }
