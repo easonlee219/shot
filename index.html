@@ -93,7 +93,6 @@
       navigator.clipboard?.writeText(url);
     };
 
-    // 若網址已帶 ip 與 room 且目前是 HTTPS，直接自動跳轉到區網 HTTP
     const initialUrl = refreshPreview();
     if (isHttpsPage && initialUrl && qs.get("autoredirect") !== "0") {
       location.replace(initialUrl);
