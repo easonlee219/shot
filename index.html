@@ -2,26 +2,102 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>SHOT 進入房間</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <title>SHOT 入口（區網 HTTP 導向）</title>
   <style>
-    body { margin:0; height:100vh; display:flex; flex-direction:column; gap:12px; justify-content:center; align-items:center; background:#0d1117; color:#fff; font-family:system-ui,sans-serif; }
-    input, button { width:280px; padding:12px 14px; border-radius:8px; border:1px solid #30363d; background:#161b22; color:#fff; font-size:16px; }
-    button { background:#238636; border-color:#2ea043; font-weight:700; cursor:pointer; }
+    :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e; --ok:#2ea043; --blue:#1f6feb; --warn:#d29922; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif; background:var(--bg); color:var(--text); display:flex; align-items:center; justify-content:center; min-height:100vh; padding:16px; }
+    .card { width:min(94vw,440px); background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:22px; }
+    h1 { margin:0 0 8px; font-size:20px; }
+    p { margin:0 0 14px; font-size:13px; color:var(--muted); line-height:1.6; }
+    label { display:block; font-size:13px; color:#cbd5e1; margin-top:10px; margin-bottom:4px; }
+    input,button { width:100%; min-height:42px; border-radius:10px; border:1px solid var(--line); background:#0d1117; color:var(--text); padding:10px 12px; font-size:15px; }
+    button.ok { margin-top:14px; background:var(--ok); border-color:var(--ok); font-weight:800; cursor:pointer; }
+    button.blue { margin-top:8px; background:var(--blue); border-color:var(--blue); font-weight:700; cursor:pointer; }
+    .note { margin-top:12px; padding:10px 12px; border-radius:10px; background:#090c10; border:1px solid var(--warn); color:#fde68a; font-size:12px; line-height:1.6; display:none; }
+    .preview { margin-top:10px; font-family:ui-monospace,monospace; font-size:12px; color:#79c0ff; word-break:break-all; }
   </style>
 </head>
 <body>
-  <h2>SHOT 房間連線</h2>
-  <input id="ip" placeholder="區域 IP（例 192.168.1.50）" />
-  <input id="room" placeholder="房間號碼（4 碼）" />
-  <button id="go">前往房間</button>
-<script>
-document.getElementById("go").onclick = () => {
-  const ip = document.getElementById("ip").value.trim();
-  const room = document.getElementById("room").value.trim();
-  if (!ip || !room) return alert("請輸入區域 IP 與房間號碼");
-  location.href = `battle.html?ip=${encodeURIComponent(ip)}&room=${encodeURIComponent(room)}`;
-};
-</script>
+  <div class="card">
+    <h1>SHOT 學生端入口</h1>
+    <p>若從 HTTPS（GitHub Pages）開啟，會自動切換至區網 <b>http://</b> 戰鬥頁，避免瀏覽器封鎖 WebSocket。</p>
+
+    <label for="ipInput">教師主機 IP</label>
+    <input id="ipInput" placeholder="例如 192.168.0.199" autocomplete="off" />
+
+    <label for="roomInput">房號</label>
+    <input id="roomInput" placeholder="例如 9640" autocomplete="off" />
+
+    <label for="httpPortInput">HTTP 埠號（預設 8080）</label>
+    <input id="httpPortInput" value="8080" inputmode="numeric" />
+
+    <div class="preview" id="targetPreview">目標網址：尚未填寫</div>
+
+    <button class="ok" id="goHttpBtn">前往區網 HTTP 戰鬥頁</button>
+    <button class="blue" id="copyHttpBtn">複製 HTTP 連線網址</button>
+
+    <div class="note" id="httpsNote">
+      偵測到目前是 <b>HTTPS</b> 頁面：已停用直接連區網 <code>ws://</code>，請改用上方「前往區網 HTTP 戰鬥頁」開啟。
+    </div>
+  </div>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const ipInput = document.getElementById("ipInput");
+    const roomInput = document.getElementById("roomInput");
+    const portInput = document.getElementById("httpPortInput");
+    const targetPreview = document.getElementById("targetPreview");
+    const httpsNote = document.getElementById("httpsNote");
+
+    ipInput.value = (qs.get("ip") || localStorage.getItem("shot_last_ip") || "").trim();
+    roomInput.value = (qs.get("room") || localStorage.getItem("shot_last_room") || "").trim();
+    portInput.value = (qs.get("port") || "8080").trim() || "8080";
+
+    const isHttpsPage = location.protocol === "https:";
+    if (isHttpsPage) httpsNote.style.display = "block";
+
+    function buildHttpBattleUrl() {
+      const ip = ipInput.value.trim();
+      const room = roomInput.value.trim();
+      const port = (portInput.value.trim() || "8080").replace(/\D/g, "") || "8080";
+      if (!ip || !room) return "";
+      try {
+        localStorage.setItem("shot_last_ip", ip);
+        localStorage.setItem("shot_last_room", room);
+      } catch {}
+      const u = new URL(`http://${ip}:${port}/battle.html`);
+      u.searchParams.set("ip", ip);
+      u.searchParams.set("room", room);
+      return u.toString();
+    }
+
+    function refreshPreview() {
+      const url = buildHttpBattleUrl();
+      targetPreview.textContent = url ? `目標網址：${url}` : "目標網址：請先填寫 IP 與房號";
+      return url;
+    }
+
+    [ipInput, roomInput, portInput].forEach(el => el.addEventListener("input", refreshPreview));
+
+    document.getElementById("goHttpBtn").onclick = () => {
+      const url = refreshPreview();
+      if (!url) return alert("請先輸入主機 IP 與房號");
+      location.replace(url);
+    };
+
+    document.getElementById("copyHttpBtn").onclick = () => {
+      const url = refreshPreview();
+      if (!url) return alert("請先輸入主機 IP 與房號");
+      navigator.clipboard?.writeText(url);
+    };
+
+    // 若網址已帶 ip 與 room 且目前是 HTTPS，直接自動跳轉到區網 HTTP
+    const initialUrl = refreshPreview();
+    if (isHttpsPage && initialUrl && qs.get("autoredirect") !== "0") {
+      location.replace(initialUrl);
+    }
+  </script>
 </body>
 </html>
